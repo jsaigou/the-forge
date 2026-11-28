@@ -19,7 +19,7 @@ The Forge does that job. You choose models in a web page. It loads a model when 
 
 ## Watch it work
 
-<video controls width="100%" src="https://raw.githubusercontent.com/jsaigou/the-forge/main/docs/assets/forge-v0.8-tour.mp4"></video>
+<video controls width="100%" src="https://github.com/user-attachments/assets/98220225-fa0e-42e1-a9a1-87f14acef4c5"></video>
 
 **[Download the tour](docs/assets/forge-v0.8-tour.mp4)** — 1:47, 7.8 MB, no audio.
 
