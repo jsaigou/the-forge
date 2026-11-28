@@ -28,6 +28,13 @@ export function resolveRuntimeKind(kind: string | null | undefined, backend?: st
   return k === "" ? "llamacpp" : k;
 }
 
+// Mirrors enginekind.Spec.RequiresMMProj: only llama.cpp (and an empty/unknown kind, the safe pre-RequiresMMProj answer)
+// takes a separate projector. Radiance and vLLM carry their encoders inside the model container, so their catalogs must
+// not require an mmproj artifact to advertise vision/audio.
+export function kindRequiresMmproj(kind: string | null | undefined): boolean {
+  return !(kind === "radiance" || kind === "radiance2" || kind === "vllm");
+}
+
 // Display name for a kind. An unknown kind shows as the raw kind (never crashes, never hides it); a missing kind shows a dash.
 export function runtimeLabel(kind: string | null | undefined): string {
   if (!kind) return "—";

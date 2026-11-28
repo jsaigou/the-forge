@@ -16,6 +16,7 @@ import { toConfigWritePayload, type ConfigWritePayload } from "../lib/configPayl
 import { familyInheritedIcon, modelInheritedIcon } from "../lib/iconInheritance";
 import { preferredOfferingIds } from "../lib/offeringPreference";
 import { providerIconSlug } from "../lib/providerPresets";
+import { kindRequiresMmproj } from "../lib/runtime";
 import { useErrorState } from "../lib/useErrorState";
 import { subjectLabel } from "./catalog/BenchmarkForm";
 import { BuildsFilesSection } from "./catalog/BuildsFilesSection";
@@ -407,17 +408,30 @@ export function ConfigForm({
   // Client-side mirror of registry.resolveModalities' derive branch (server
   // is still the source of truth on save) — lets the inherit-mode hint show
   // what this config would actually get without waiting on a round-trip.
+  // enginekind.Spec.RequiresMMProj is the server rule (mirrored in
+  // lib/runtime.ts): Radiance and vLLM carry their encoders inside the model,
+  // so a missing mmproj must not narrow the hint to text.
   const model = variant ? models.find((m) => m.id === variant.model_id) : undefined;
-  const derivedModalities = mmprojArtifactId === 0 ? ["text"] : (model?.modalities ?? ["text"]);
+  const engineKind = engines.find((e) => e.id === engineId)?.kind;
+  const requiresMmproj = kindRequiresMmproj(engineKind);
+  const noProjector = requiresMmproj && mmprojArtifactId === 0;
+  // store.ResolveModalitiesForEngine always leads with "text" and drops a
+  // duplicate; models with [] (API-created rows without the column default)
+  // still resolve as ["text"] on the server.
+  const modelModalities = model?.modalities ?? [];
+  const derivedModalities = noProjector
+    ? ["text"]
+    : ["text", ...modelModalities.filter((m) => m !== "text")];
   // Client-side mirror of store.ResolveOutputModalities' derive branch: the
-  // model's outputs, minus "audio" when no mmproj is linked (never empty).
+  // model's outputs, minus "audio" when the engine needs a projector and none
+  // is linked (never empty).
   const derivedOutputs = (() => {
     const outs = (model?.output_modalities?.length ? model.output_modalities : ["text"]).filter(
-      (m) => !(m === "audio" && mmprojArtifactId === 0),
+      (m) => !(m === "audio" && noProjector),
     );
     return outs.length ? outs : ["text"];
   })();
-  const outputsGapNoMmproj = mmprojArtifactId === 0 && !!model && model.output_modalities?.includes("audio");
+  const outputsGapNoMmproj = noProjector && !!model && model.output_modalities?.includes("audio");
 
   function submit() {
     const payload: ConfigWritePayload = {
@@ -521,7 +535,7 @@ export function ConfigForm({
           {modalitiesMode === "inherit" ? (
             <span className="chip cat-dim70">
               {t("catalog.config_form.inherited_prefix", { modalities: derivedModalities.join(", ") })}
-              {mmprojArtifactId === 0 && model && model.modalities.some((m) => m !== "text") ? t("catalog.config_form.no_mmproj_suffix") : ""}
+              {noProjector && model && model.modalities.some((m) => m !== "text") ? t("catalog.config_form.no_mmproj_suffix") : ""}
             </span>
           ) : (
             <>

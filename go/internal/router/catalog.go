@@ -338,10 +338,12 @@ type modalitySnapshot struct {
 	lk           store.ConfigLookup // the same rows as an in-memory lookup, for store.ResolveConfig
 }
 
-// loadModalitySnapshot reads ListModels + ListVariants + ListArtifacts —
-// three small full-table reads (tens of rows each, live) inside
+// loadModalitySnapshot reads ListModels + ListVariants + ListArtifacts +
+// ListEngines — four small full-table reads (tens of rows each, live) inside
 // BuildModelsResponse's existing 2s context budget. /v1/models is a listing
-// endpoint, not the chat hot path.
+// endpoint, not the chat hot path. The engine rows make Radiance configs
+// inherit their model's modalities without an mmproj (enginekind.Spec.
+// RequiresMMProj).
 func loadModalitySnapshot(ctx context.Context, storeCat store.Catalog) modalitySnapshot {
 	models, err := storeCat.ListModels(ctx)
 	if err != nil {
@@ -358,12 +360,20 @@ func loadModalitySnapshot(ctx context.Context, storeCat store.Catalog) modalityS
 		log.Printf("router: /v1/models: list artifacts: %v (architecture omitted)", err)
 		return modalitySnapshot{}
 	}
+	engines, err := storeCat.ListEngines(ctx)
+	if err != nil {
+		// Best effort: without engine rows store.ResolveConfig keeps the llama.cpp projector rule (the safe,
+		// pre-RequiresMMProj answer); voiding the snapshot would hide every entry's architecture for a read that
+		// only relaxes that rule.
+		log.Printf("router: /v1/models: list engines: %v (llama.cpp projector rule)", err)
+		engines = nil
+	}
 
 	s := modalitySnapshot{
 		ok:           true,
 		modelByID:    make(map[int64]store.Model, len(models)),
 		modelIDByVar: make(map[int64]int64, len(variants)),
-		lk:           store.SnapshotLookup(variants, models, artifacts),
+		lk:           store.SnapshotLookupWithEngines(variants, models, artifacts, engines),
 	}
 	for _, m := range models {
 		s.modelByID[m.ID] = m

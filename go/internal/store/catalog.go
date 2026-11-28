@@ -502,6 +502,28 @@ type Catalog interface {
 	// writes). ChatTemplateCapsOverride is untouched.
 	UpdateConfigChatTemplateCaps(ctx context.Context, id int64, caps map[string]bool) error
 
+	// MergeModelModalities unions a container-detected modality set into a
+	// model row (the architecture facts a Radiance .rad reports through
+	// rad-info). Narrow like UpdateConfigChatTemplateCaps: only the
+	// modalities column is written, and the read-modify-write is a
+	// compare-and-swap so a concurrent operator edit or detector write is
+	// never lost. It never removes a modality; reports whether the row
+	// changed.
+	MergeModelModalities(ctx context.Context, id int64, modalities []string) (bool, error)
+
+	// SetModelModalities replaces a model's input modalities with "text" plus
+	// the given non-text set (input modalities always lead with text; same
+	// narrow, CAS write). The detector uses it only when the container
+	// explicitly declares recognized encoders and the model is not shared with
+	// a projector engine, so a replaced .rad that dropped an encoder removes
+	// the stale modality; otherwise it uses MergeModelModalities.
+	SetModelModalities(ctx context.Context, id int64, modalities []string) (bool, error)
+
+	// MergeModelOutputModalities is the output-side counterpart of
+	// MergeModelModalities: it adds container-declared outputs (Radiance speech
+	// models carry a codec decoder) without removing any.
+	MergeModelOutputModalities(ctx context.Context, id int64, modalities []string) (bool, error)
+
 	// CapabilityTier CRUD (capability-tier substitution, Sprint P1, 2026-09-13 — see
 	// CapabilityTier's doc comment).
 	CreateCapabilityTier(ctx context.Context, p CapabilityTier) (int64, error)
@@ -1136,6 +1158,22 @@ func (v catalogView) EngineByName(ctx context.Context, name string) (Engine, err
 	}
 	if err != nil {
 		return Engine{}, fmt.Errorf("store: catalog.engine_by_name: %w", err)
+	}
+	return e, nil
+}
+
+// GetEngine is the by-id read ConfigLookup's EngineKind uses on the request path; not part of the Catalog interface
+// (callers that only have the interface fall back to ListEngines).
+func (v catalogView) GetEngine(ctx context.Context, id int64) (Engine, error) {
+	var e Engine
+	err := v.d.sql.QueryRowContext(ctx,
+		`SELECT id, name, kind FROM engines WHERE id = ?`, id).
+		Scan(&e.ID, &e.Name, &e.Kind)
+	if err == sql.ErrNoRows {
+		return Engine{}, fmt.Errorf("%w: engine %d", ErrNotFound, id)
+	}
+	if err != nil {
+		return Engine{}, fmt.Errorf("store: catalog.get_engine: %w", err)
 	}
 	return e, nil
 }
@@ -2009,6 +2047,102 @@ func (v catalogView) UpdateConfigChatTemplateCaps(ctx context.Context, id int64,
 		return fmt.Errorf("%w: config %d", ErrNotFound, id)
 	}
 	return nil
+}
+
+// updateModelModalityColumn is the CAS read-modify-write shared by the
+// detector's model writes. column is a package-controlled literal, never
+// caller input.
+func (v catalogView) updateModelModalityColumn(ctx context.Context, id int64, column string, modalities []string, validate func([]string) string, next func([]string) []string) (bool, error) {
+	if len(modalities) == 0 {
+		return false, fmt.Errorf("store: catalog.%s: empty modality list", column)
+	}
+	if msg := validate(modalities); msg != "" {
+		return false, fmt.Errorf("store: catalog.%s: %s", column, msg)
+	}
+	for attempt := 0; attempt < 3; attempt++ {
+		var raw string
+		err := v.d.sql.QueryRowContext(ctx, `SELECT `+column+` FROM models WHERE id=?`, id).Scan(&raw)
+		if err == sql.ErrNoRows {
+			return false, fmt.Errorf("%w: model %d", ErrNotFound, id)
+		}
+		if err != nil {
+			return false, fmt.Errorf("store: catalog.%s: %w", column, err)
+		}
+		desired := next(parseJSONList(raw))
+		desiredJSON := jsonList(desired)
+		if desiredJSON == raw {
+			return false, nil
+		}
+		res, err := v.d.sql.ExecContext(ctx,
+			`UPDATE models SET `+column+`=? WHERE id=? AND `+column+`=?`, desiredJSON, id, raw)
+		if err != nil {
+			return false, fmt.Errorf("store: catalog.%s: %w", column, err)
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			return true, nil
+		}
+	}
+	return false, fmt.Errorf("store: catalog.%s: concurrent update for model %d", column, id)
+}
+
+// MergeModelModalities unions a container-detected input set into a model row.
+func (v catalogView) MergeModelModalities(ctx context.Context, id int64, modalities []string) (bool, error) {
+	return v.updateModelModalityColumn(ctx, id, "modalities", modalities, ValidateModalityList, func(current []string) []string {
+		return MergeModalities(current, modalities)
+	})
+}
+
+// SetModelModalities replaces a model's input modalities with "text" plus the
+// given non-text set (the detector's declared-encoder path).
+func (v catalogView) SetModelModalities(ctx context.Context, id int64, modalities []string) (bool, error) {
+	return v.updateModelModalityColumn(ctx, id, "modalities", modalities, ValidateModalityList, func([]string) []string {
+		return MergeModalities(nil, modalities)
+	})
+}
+
+// MergeModelOutputModalities adds container-declared outputs to a model row.
+// It keeps the existing order and never forces "text" onto a decision-only
+// model; an empty current set still normalizes to text.
+func (v catalogView) MergeModelOutputModalities(ctx context.Context, id int64, modalities []string) (bool, error) {
+	return v.updateModelModalityColumn(ctx, id, "output_modalities", modalities, ValidateOutputModalityList, func(current []string) []string {
+		return MergeOutputModalities(current, modalities)
+	})
+}
+
+// MergeModalities returns "text" first plus the non-text modalities of both
+// lists, deduplicated in first-seen order. It is the rule MergeModelModalities
+// persists and the detector uses to compute the effective set it hands to a
+// derive-mode config, so the two cannot drift.
+func MergeModalities(current, add []string) []string {
+	seen := map[string]bool{"text": true}
+	out := []string{"text"}
+	for _, group := range [][]string{current, add} {
+		for _, m := range group {
+			if m != "text" && !seen[m] {
+				seen[m] = true
+				out = append(out, m)
+			}
+		}
+	}
+	return out
+}
+
+// MergeOutputModalities keeps the current outputs in order, seeds ["text"]
+// when the set is empty, and appends new outputs once. Unlike MergeModalities
+// it never forces text onto a non-empty set (a decision model stays decisions).
+func MergeOutputModalities(current, add []string) []string {
+	out := normalizeOutputModalities(current)
+	seen := make(map[string]bool, len(out)+len(add))
+	for _, m := range out {
+		seen[m] = true
+	}
+	for _, m := range add {
+		if !seen[m] {
+			seen[m] = true
+			out = append(out, m)
+		}
+	}
+	return out
 }
 
 // UpdateConfigCapabilityTier assigns a config's capability_tier_id/capability_rank in

@@ -23,6 +23,11 @@ package main
 // configs.weight_artifact_id is ON DELETE RESTRICT (foreign_keys=ON per
 // store/db.go), so deleting a row still referenced by a config fails loudly
 // instead of silently orphaning it.
+//
+// detect-modalities runs the same container-metadata reconciliation the daemon
+// runs at boot and every five minutes (internal/modalitydetect), on demand. It
+// is useful right after registering a Radiance .rad or when validating the
+// detector without waiting for the ticker.
 
 import (
 	"context"
@@ -35,6 +40,7 @@ import (
 
 	"github.com/jsaigou/the-forge/internal/gguf"
 	"github.com/jsaigou/the-forge/internal/i18n"
+	"github.com/jsaigou/the-forge/internal/modalitydetect"
 	"github.com/jsaigou/the-forge/internal/store"
 )
 
@@ -49,6 +55,8 @@ func runCatalogCLI(args []string) error {
 		return runCatalogDeleteArtifact(args[1:])
 	case "register-build":
 		return runCatalogRegisterBuild(args[1:])
+	case "detect-modalities":
+		return runCatalogDetectModalities(args[1:])
 	default:
 		return fmt.Errorf("%s", i18n.T("forge.catalog.unknown_subcommand", args[0]))
 	}
@@ -182,5 +190,50 @@ func runCatalogDeleteArtifact(args []string) error {
 		return fmt.Errorf("%s: %w", i18n.T("forge.catalog.err_delete_artifact", *id), err)
 	}
 	fmt.Fprintln(os.Stderr, i18n.T("forge.catalog.deleted", *id))
+	return nil
+}
+
+// runCatalogDetectModalities runs the daemon's Radiance container-modality
+// reconciliation once. Direct DB access, like backfill-gguf: host access to
+// the DB file is the trust boundary.
+func runCatalogDetectModalities(args []string) error {
+	fs := flag.NewFlagSet("catalog detect-modalities", flag.ContinueOnError)
+	var (
+		dbPath  = fs.String("db", "/var/lib/forge/forge.db", i18n.T("forge.cli.flag_db_path"))
+		verbose = fs.Bool("v", false, i18n.T("forge.catalog.flag_verbose_detect"))
+	)
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	db, err := store.Open(*dbPath)
+	if err != nil {
+		return fmt.Errorf("%s: %w", i18n.T("forge.cli.err_open_state_db"), err)
+	}
+	defer db.Close()
+
+	ctx := context.Background()
+	raw, err := db.Settings().Get(ctx, "infra.paths")
+	if err != nil {
+		return fmt.Errorf("%s: %w", i18n.T("forge.catalog.err_read_infra_paths"), err)
+	}
+	var paths infraPaths
+	if err := json.Unmarshal(raw, &paths); err != nil {
+		return fmt.Errorf("%s: %w", i18n.T("forge.catalog.err_parse_infra_paths"), err)
+	}
+	if paths.ModelsDir == "" {
+		return errors.New(i18n.T("forge.catalog.err_models_dir_unset"))
+	}
+
+	detector := modalitydetect.New(db.Catalog(), func() string { return paths.ModelsDir }, func(format string, a ...any) {
+		fmt.Fprintf(os.Stderr, format+"\n", a...)
+	})
+	changed, err := detector.Reconcile(ctx)
+	if err != nil {
+		return fmt.Errorf("%s: %w", i18n.T("forge.catalog.err_detect_modalities"), err)
+	}
+	if *verbose || changed > 0 {
+		fmt.Println(i18n.T("forge.catalog.detect_summary", changed))
+	}
 	return nil
 }

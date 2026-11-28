@@ -91,6 +91,47 @@ func TestResolveConfig(t *testing.T) {
 	}
 }
 
+// A Radiance config has no mmproj artifact, but the .rad carries its encoders, so the model's modalities are the
+// truth. The same lookup without engine rows keeps the llama.cpp rule (fail-safe for old adapters).
+func TestResolveConfigEngineAware(t *testing.T) {
+	ctx := context.Background()
+	visionModel := store.Model{ID: 10, Modalities: []string{"text", "vision"}}
+	variants := []store.Variant{{ID: 1, ModelID: 10}}
+	models := []store.Model{visionModel}
+	engines := []store.Engine{{ID: 1, Kind: "llamacpp"}, {ID: 2, Kind: "radiance2"}}
+	lk := store.SnapshotLookupWithEngines(variants, models, nil, engines)
+
+	cases := []struct {
+		name      string
+		cfg       store.Config
+		wantInput []string
+	}{
+		{name: "llama.cpp without mmproj stays text only", cfg: store.Config{VariantID: 1, EngineID: 1}, wantInput: []string{"text"}},
+		{name: "radiance without mmproj inherits vision", cfg: store.Config{VariantID: 1, EngineID: 2}, wantInput: []string{"text", "vision"}},
+		{name: "unknown engine id keeps the llama.cpp rule", cfg: store.Config{VariantID: 1, EngineID: 99}, wantInput: []string{"text"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := store.ResolveConfig(ctx, lk, tc.cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(got.Input.Enabled, tc.wantInput) {
+				t.Errorf("input = %v, want %v", got.Input.Enabled, tc.wantInput)
+			}
+		})
+	}
+
+	// SnapshotLookup (no engines) is the documented fail-safe fallback.
+	got, err := store.ResolveConfig(ctx, store.SnapshotLookup(variants, models, nil), store.Config{VariantID: 1, EngineID: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got.Input.Enabled, []string{"text"}) {
+		t.Errorf("engine-less snapshot input = %v, want [text]", got.Input.Enabled)
+	}
+}
+
 // The two adapters agree: the live one reads a missing row as ErrNotFound, exactly like the in-memory one.
 func TestCatalogLookupMissingRowIsNotFound(t *testing.T) {
 	db, err := store.Open(":memory:")
@@ -108,5 +149,16 @@ func TestCatalogLookupMissingRowIsNotFound(t *testing.T) {
 	}
 	if _, err := lk.Artifact(ctx, 999); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("artifact: %v", err)
+	}
+	if _, err := store.CatalogLookup(db.Catalog()).(store.EngineKindLookup).EngineKind(ctx, 999); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("engine kind: %v", err)
+	}
+	eng, err := db.Catalog().EngineByName(ctx, "Radiance 2.x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	kind, err := store.CatalogLookup(db.Catalog()).(store.EngineKindLookup).EngineKind(ctx, eng.ID)
+	if err != nil || kind != "radiance2" {
+		t.Errorf("EngineKind(%d) = %q, %v; want radiance2", eng.ID, kind, err)
 	}
 }

@@ -13,7 +13,7 @@ import (
 func TestSpecPerKind(t *testing.T) {
 	want := map[string]Spec{
 		LlamaCpp: {Name: "llamacpp", ProcessNames: []string{"llama-server"}, ReadinessPath: "/health", ContextFromProps: true,
-			ChatTemplateCapsFromProps: true, Profilable: true, BinaryRequired: true,
+			ChatTemplateCapsFromProps: true, Profilable: true, BinaryRequired: true, RequiresMMProj: true,
 			Metrics: "llamacpp-prometheus", Ledger: "llamacpp-timings", Launch: "llamacpp", BusySeries: "llamacpp:requests_processing"},
 		VLLM: {Name: "vllm", ProcessNames: []string{"vllm"}, ReadinessPath: "/health",
 			Metrics: "llamacpp-prometheus", Ledger: "llamacpp-timings", Launch: "vllm"},
@@ -88,6 +88,24 @@ func TestResolveLegacyBackend(t *testing.T) {
 func TestProcessNames(t *testing.T) {
 	if got := ProcessNames(); !reflect.DeepEqual(got, []string{"llama-server", "radiance", "vllm"}) {
 		t.Errorf("ProcessNames() = %v", got)
+	}
+}
+
+// Only llama.cpp takes a separate projector file. Radiance and vLLM carry their encoders inside the model, so the
+// catalog must not demand an mmproj artifact to advertise vision/audio for them.
+func TestRequiresMMProj(t *testing.T) {
+	for _, kind := range Kinds() {
+		s, err := Lookup(kind)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := kind == LlamaCpp
+		if s.RequiresMMProj != want {
+			t.Errorf("%s: RequiresMMProj=%v, want %v", kind, s.RequiresMMProj, want)
+		}
+	}
+	if s, err := Lookup(""); err != nil || !s.RequiresMMProj {
+		t.Errorf("empty kind (llama.cpp default): RequiresMMProj=%v err=%v, want true", s.RequiresMMProj, err)
 	}
 }
 
