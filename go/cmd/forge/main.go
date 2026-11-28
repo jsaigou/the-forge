@@ -61,6 +61,7 @@ import (
 	"github.com/jsaigou/the-forge/internal/inflight"
 	"github.com/jsaigou/the-forge/internal/maintenance"
 	"github.com/jsaigou/the-forge/internal/mcp"
+	"github.com/jsaigou/the-forge/internal/modalitydetect"
 	"github.com/jsaigou/the-forge/internal/profile"
 	"github.com/jsaigou/the-forge/internal/providers"
 	"github.com/jsaigou/the-forge/internal/registry"
@@ -571,6 +572,39 @@ func main() {
 	// block daemon startup.
 	reconcileCompressorsOnBoot(ctx, db.Routing(), compressorProvisioner)
 	seedCompressorRetired(ctx, db.Settings())
+
+	// Catalog modality detection (2026-11-28): Radiance carries its encoders
+	// inside the .rad container, so a config has no mmproj artifact to point
+	// at and the catalog's llama.cpp rule used to advertise it as text-only.
+	// Reconcile the catalog with rad-info's metadata at boot and periodically
+	// (new configs, newly registered artifacts); it only fills model rows that
+	// are still text-only and config rows still in derive mode, and it never
+	// touches an operator's explicit override. Best-effort: a failure must not
+	// block daemon startup.
+	modalityDetector := modalitydetect.New(db.Catalog(), func() string { return getCfg().Paths.ModelsDir }, log.Printf)
+	go func() {
+		reconcile := func() {
+			n, err := modalityDetector.Reconcile(ctx)
+			if err != nil {
+				log.Printf("forge: modality detection: %v", err)
+				return
+			}
+			if n > 0 {
+				log.Printf("forge: modality detection updated %d row(s)", n)
+			}
+		}
+		reconcile()
+		ticker := time.NewTicker(5 * time.Minute)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				reconcile()
+			}
+		}
+	}()
 
 	// ── Profile runner (PROFILE track — docs/v5-profiling-benchmarks.md) ──
 	// Created after the engine + collector exist. The engine's ProfileMB

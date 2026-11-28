@@ -44,6 +44,40 @@ func TestResolveOutputModalities(t *testing.T) {
 	}
 }
 
+func TestResolveOutputModalitiesForEngine(t *testing.T) {
+	ptr := func(xs ...string) *[]string { return &xs }
+	audioModel := Model{OutputModalities: []string{"text", "audio"}}
+	cases := []struct {
+		name           string
+		c              Config
+		m              Model
+		mmprojGone     bool
+		requiresMMProj bool
+		wantEnabled    []string
+		wantUnavail    []string
+		wantReason     string
+	}{
+		{"radiance keeps audio without an mmproj", Config{}, audioModel, false, false, []string{"text", "audio"}, nil, ""},
+		{"radiance ignores a missing mmproj", Config{MMProjArtifactID: 7}, audioModel, true, false, []string{"text", "audio"}, nil, ""},
+		{"explicit override still wins for radiance", Config{OutputModalities: ptr("text")}, audioModel, false, false, []string{"text"}, nil, ""},
+		{"llama.cpp still loses audio without an mmproj", Config{}, audioModel, false, true, []string{"text"}, []string{"audio"}, ModalityReasonNoMMProj},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := ResolveOutputModalitiesForEngine(tc.c, tc.m, tc.mmprojGone, tc.requiresMMProj)
+			if !reflect.DeepEqual(got.Enabled, tc.wantEnabled) {
+				t.Errorf("Enabled = %v, want %v", got.Enabled, tc.wantEnabled)
+			}
+			if !reflect.DeepEqual(got.Unavailable, tc.wantUnavail) {
+				t.Errorf("Unavailable = %v, want %v", got.Unavailable, tc.wantUnavail)
+			}
+			if got.Reason != tc.wantReason {
+				t.Errorf("Reason = %q, want %q", got.Reason, tc.wantReason)
+			}
+		})
+	}
+}
+
 // TestOutputModalitiesPersist checks the column plumbing end to end: the default for a model written without outputs,
 // an explicit decision model, a nullable config override, and that an update round-trips.
 func TestOutputModalitiesPersist(t *testing.T) {

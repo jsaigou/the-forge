@@ -18,6 +18,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+
+	"github.com/jsaigou/the-forge/internal/enginekind"
 )
 
 // ConfigLookup is the rows the join needs, by id. A row that is not there is an error wrapping ErrNotFound.
@@ -25,6 +27,54 @@ type ConfigLookup interface {
 	Variant(ctx context.Context, id int64) (Variant, error)
 	Model(ctx context.Context, id int64) (Model, error)
 	Artifact(ctx context.Context, id int64) (Artifact, error)
+}
+
+// EngineKindLookup is the optional ConfigLookup extension that answers whether a Config's engine takes a separate
+// projector (enginekind.Spec.RequiresMMProj). A lookup that cannot answer keeps the llama.cpp rule (requires an
+// mmproj), so an old adapter never suddenly advertises a modality the engine cannot deliver; production adapters
+// implement it so Radiance configs inherit their model's modalities without one.
+type EngineKindLookup interface {
+	EngineKind(ctx context.Context, id int64) (string, error)
+}
+
+// configNeedsProjectorRule reports whether the engine kind can change this config's answer at all. A text-only model
+// with text output resolves the same under either rule, so the hot path (every chat request runs a config resolution
+// for the capability gates) never pays for the engine lookup. An explicit override on the side in question wins before
+// the rule is consulted, so it does not need the kind either.
+func configNeedsProjectorRule(c Config, mdl Model) bool {
+	if c.Modalities == nil {
+		for _, m := range mdl.Modalities {
+			if m != "text" {
+				return true
+			}
+		}
+	}
+	if c.OutputModalities == nil {
+		for _, o := range mdl.OutputModalities {
+			if o == OutputAudio {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// engineRequiresMMProj resolves the engine's projector requirement. Anything that cannot be resolved (no adapter, an
+// unknown engine id, a kind missing from the table) keeps the historical llama.cpp answer.
+func engineRequiresMMProj(ctx context.Context, lk ConfigLookup, cfg Config) bool {
+	el, ok := lk.(EngineKindLookup)
+	if !ok {
+		return true
+	}
+	kind, err := el.EngineKind(ctx, cfg.EngineID)
+	if err != nil {
+		return true
+	}
+	spec, err := enginekind.Lookup(kind)
+	if err != nil {
+		return true
+	}
+	return spec.RequiresMMProj
 }
 
 // ResolvedConfig is what one Config can do, with the Model it resolves to.
@@ -57,10 +107,14 @@ func ResolveConfig(ctx context.Context, lk ConfigLookup, c Config) (ResolvedConf
 			return ResolvedConfig{}, fmt.Errorf("resolve config %q: mmproj: %w", c.Name, err)
 		}
 	}
+	needsMMProj := true
+	if configNeedsProjectorRule(c, mdl) {
+		needsMMProj = engineRequiresMMProj(ctx, lk, c)
+	}
 	return ResolvedConfig{
 		Model:  mdl,
-		Input:  ResolveModalities(c, mdl, mmprojMissing),
-		Output: ResolveOutputModalities(c, mdl, mmprojMissing),
+		Input:  ResolveModalitiesForEngine(c, mdl, mmprojMissing, needsMMProj),
+		Output: ResolveOutputModalitiesForEngine(c, mdl, mmprojMissing, needsMMProj),
 	}, nil
 }
 
@@ -79,12 +133,49 @@ func (l catalogLookup) Artifact(ctx context.Context, id int64) (Artifact, error)
 	return l.cat.GetArtifact(ctx, id)
 }
 
-// SnapshotLookup is the in-memory adapter over rows the caller already holds, for listings and cards that resolve many Configs at once.
+// engineGetter is the optional by-id read catalogView implements. ConfigLookup runs on the request path (the
+// modality/capability gates and capability substitution), so the live adapter uses a point read when it can and only
+// falls back to a table scan for a Catalog implementation that does not expose one.
+type engineGetter interface {
+	GetEngine(ctx context.Context, id int64) (Engine, error)
+}
+
+// EngineKind answers the optional EngineKindLookup extension.
+func (l catalogLookup) EngineKind(ctx context.Context, id int64) (string, error) {
+	if g, ok := l.cat.(engineGetter); ok {
+		e, err := g.GetEngine(ctx, id)
+		if err != nil {
+			return "", err
+		}
+		return e.Kind, nil
+	}
+	engines, err := l.cat.ListEngines(ctx)
+	if err != nil {
+		return "", err
+	}
+	for _, e := range engines {
+		if e.ID == id {
+			return e.Kind, nil
+		}
+	}
+	return "", fmt.Errorf("%w: engine %d", ErrNotFound, id)
+}
+
+// SnapshotLookup is the in-memory adapter over rows the caller already holds, for listings and cards that resolve many
+// Configs at once. It has no engines and therefore keeps the llama.cpp projector rule; callers that have the engine
+// rows should use SnapshotLookupWithEngines.
 func SnapshotLookup(variants []Variant, models []Model, artifacts []Artifact) ConfigLookup {
+	return SnapshotLookupWithEngines(variants, models, artifacts, nil)
+}
+
+// SnapshotLookupWithEngines is SnapshotLookup plus the engine rows, so engine-aware modality resolution (Radiance's
+// in-container encoders) works from an existing snapshot. engines nil keeps the llama.cpp rule for every config.
+func SnapshotLookupWithEngines(variants []Variant, models []Model, artifacts []Artifact, engines []Engine) ConfigLookup {
 	l := snapshotLookup{
-		variants:  make(map[int64]Variant, len(variants)),
-		models:    make(map[int64]Model, len(models)),
-		artifacts: make(map[int64]Artifact, len(artifacts)),
+		variants:       make(map[int64]Variant, len(variants)),
+		models:         make(map[int64]Model, len(models)),
+		artifacts:      make(map[int64]Artifact, len(artifacts)),
+		engineKindByID: make(map[int64]string, len(engines)),
 	}
 	for _, v := range variants {
 		l.variants[v.ID] = v
@@ -95,13 +186,17 @@ func SnapshotLookup(variants []Variant, models []Model, artifacts []Artifact) Co
 	for _, a := range artifacts {
 		l.artifacts[a.ID] = a
 	}
+	for _, e := range engines {
+		l.engineKindByID[e.ID] = e.Kind
+	}
 	return l
 }
 
 type snapshotLookup struct {
-	variants  map[int64]Variant
-	models    map[int64]Model
-	artifacts map[int64]Artifact
+	variants       map[int64]Variant
+	models         map[int64]Model
+	artifacts      map[int64]Artifact
+	engineKindByID map[int64]string
 }
 
 func (l snapshotLookup) Variant(_ context.Context, id int64) (Variant, error) {
@@ -121,4 +216,11 @@ func (l snapshotLookup) Artifact(_ context.Context, id int64) (Artifact, error) 
 		return a, nil
 	}
 	return Artifact{}, fmt.Errorf("%w: artifact %d", ErrNotFound, id)
+}
+
+func (l snapshotLookup) EngineKind(_ context.Context, id int64) (string, error) {
+	if kind, ok := l.engineKindByID[id]; ok {
+		return kind, nil
+	}
+	return "", fmt.Errorf("%w: engine %d", ErrNotFound, id)
 }

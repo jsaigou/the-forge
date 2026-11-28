@@ -74,6 +74,10 @@ type Spec struct {
 	Profilable bool
 	// BinaryRequired: a Build of this kind needs a binary_path (otherwise the engine is a service, not a file).
 	BinaryRequired bool
+	// RequiresMMProj: non-text input/output depends on a separate projector file passed at launch (llama.cpp's `--mmproj`).
+	// Engines that carry their encoders inside the model container (Radiance's vision tower and speech codec live in the
+	// .rad) set this false, so the catalog must not require a linked mmproj Artifact to advertise those modalities.
+	RequiresMMProj bool
 	// Metrics and Ledger name the metrics reader and the context-creation parser for this kind.
 	Metrics string
 	Ledger  string
@@ -109,6 +113,7 @@ var table = map[string]Spec{
 		ChatTemplateCapsFromProps: true,
 		Profilable:                true,
 		BinaryRequired:            true,
+		RequiresMMProj:            true,
 		Metrics:                   MetricsLlamaCppPrometheus,
 		Ledger:                    LedgerLlamaCppTimings,
 		Launch:                    LaunchLlamaCpp,

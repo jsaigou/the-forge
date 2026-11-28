@@ -32,10 +32,13 @@ What was measured before deciding (details in the results doc):
    override; NULL derives). Values: `text`, `audio` (the model speaks) and `decisions`. They mirror llama-server's
    `architecture.output_modalities` so there is one vocabulary. Migration `0098` is additive; the previous binary keeps
    running on the new schema, and a model written without the field reads back as `["text"]`.
-2. **`store.ResolveOutputModalities` is the single resolver** (the config override wins; `audio` also needs a linked,
-   present mmproj because the speech codec lives in the projector; `decisions` and `text` never depend on it). It
-   differs from the input resolver on one point on purpose: it does **not** force `text`. A decision model resolves to
-   exactly `["decisions"]`.
+2. **`store.ResolveOutputModalities` is the single resolver** (the config override wins; for an engine that takes a
+   separate projector, `audio` also needs a linked, present mmproj because the speech codec lives there; `decisions`
+   and `text` never depend on it). The projector requirement is an **engine** fact, not an assumption:
+   `enginekind.Spec.RequiresMMProj` is true for llama.cpp and false for Radiance, whose `.rad` carries its vision
+   tower and speech codec inside the container. The same engine-aware rule applies to the input resolver. It differs
+   from the input resolver on one point on purpose: it does **not** force `text`. A decision model resolves to exactly
+   `["decisions"]`.
 3. **a0 serves `POST /v1/systemone`, spec-compatible.** `model` is in the body and a0 resolves and validates it the same
    way it does for chat (catalog config, alias, hidden, unknown), loads the model on demand, applies the capability and
    media gates, proxies the body unchanged, and audits and counts the request. There is no failover and no capability
@@ -56,6 +59,9 @@ What was measured before deciding (details in the results doc):
   for the later audio phases without another schema change.
 - Positive: nothing changes for existing consumers. Text models keep `["text"]`, the default listing is unchanged, and
   the migration is additive.
+- Positive (2026-11-28): Radiance configs no longer need a manual modality override or an mmproj artifact. The engine
+  kind says the projector rule does not apply, and `internal/modalitydetect` fills a text-only model row from the
+  container's own `rad-info --meta` (`radiance.encoder`) at boot and periodically.
 - Cost: a d1 slot costs memory for the large batch (7.6 GB measured for d1-2B), and long states with many questions
   are slow (28K total tokens took 7.3 s).
 - Cost: two more badge kinds, two more form toggles and two more locale entries per language; the web UI mirrors the

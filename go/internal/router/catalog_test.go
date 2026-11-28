@@ -292,6 +292,10 @@ type seedConfigOpts struct {
 	// (capability-tier substitution, Sprint P3).
 	capabilityTierID int64
 	capabilityRank   int
+	// engineName selects the catalog engine row; empty means "llama.cpp".
+	// Radiance rows have kind radiance/radiance2 and therefore no mmproj
+	// requirement (enginekind.Spec.RequiresMMProj).
+	engineName string
 }
 
 // seedCatalogConfig creates the minimal Model → Variant → Artifact(weight) →
@@ -333,9 +337,13 @@ func seedCatalogConfig(t *testing.T, cat store.Catalog, name string, nCtx int, v
 	if err != nil {
 		t.Fatalf("CreateArtifact: %v", err)
 	}
-	eng, err := cat.EngineByName(ctx, "llama.cpp")
+	engineName := o.engineName
+	if engineName == "" {
+		engineName = "llama.cpp"
+	}
+	eng, err := cat.EngineByName(ctx, engineName)
 	if err != nil {
-		t.Fatalf("EngineByName: %v", err)
+		t.Fatalf("EngineByName(%q): %v", engineName, err)
 	}
 	var mmprojID int64
 	if o.withMMProj {
@@ -451,6 +459,29 @@ func TestBuildModelsResponse_ConfigVisionModalities(t *testing.T) {
 	}
 	if !stringSlicesEqualCatalog(e.Architecture.OutputModalities, []string{"text"}) {
 		t.Errorf("OutputModalities = %v, want [text]", e.Architecture.OutputModalities)
+	}
+}
+
+// Radiance carries the vision tower inside the .rad, so its config has no mmproj artifact. The engine kind says the
+// projector rule does not apply, and the model's modalities are what /v1/models must advertise.
+func TestBuildModelsResponse_RadianceVisionWithoutMMProj(t *testing.T) {
+	db, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	cat := db.Catalog()
+
+	seedCatalogConfig(t, cat, "qwen36-radiance", 131072, "visible", seedConfigOpts{
+		modelModalities: []string{"text", "vision"},
+		withMMProj:      false,
+		engineName:      "Radiance 2.x",
+	})
+
+	resp := BuildModelsResponse(context.Background(), cat, nil)
+	e := mustFindEntry(t, resp, "qwen36-radiance")
+	if e.Architecture == nil || !stringSlicesEqualCatalog(e.Architecture.InputModalities, []string{"text", "image"}) {
+		t.Errorf("Architecture = %+v, want [text image] without an mmproj", e.Architecture)
 	}
 }
 

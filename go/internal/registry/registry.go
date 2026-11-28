@@ -493,6 +493,15 @@ func (s *catalogSnapshot) Artifact(_ context.Context, id int64) (store.Artifact,
 	return store.Artifact{}, fmt.Errorf("%w: artifact %d", store.ErrNotFound, id)
 }
 
+// EngineKind answers store.EngineKindLookup from the snapshot's engine rows, so a Radiance config's card inherits the
+// model's modalities without an mmproj artifact (enginekind.Spec.RequiresMMProj).
+func (s *catalogSnapshot) EngineKind(_ context.Context, id int64) (string, error) {
+	if kind, ok := s.engineKindByID[id]; ok {
+		return kind, nil
+	}
+	return "", fmt.Errorf("%w: engine %d", store.ErrNotFound, id)
+}
+
 // modelOutputModalities returns a model's own output set, defaulting to ["text"] so a card never lists none.
 func modelOutputModalities(mdl store.Model) []string {
 	if len(mdl.OutputModalities) == 0 {

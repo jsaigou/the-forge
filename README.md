@@ -7,14 +7,30 @@
 ![Platform](https://img.shields.io/badge/platform-Linux%20%2F%20AMD-red)
 [![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20A%20Coffee-support-FFDD00?logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/jsaigou)
 
-**[Radiance](#radiance)** · **[Speech-to-speech](#speech-to-speech)** · **[Everything else](#everything-else)** · **[Install](#install)** · **[Docs](#documentation)**
+**[Watch it work](#watch-it-work)** · **[Radiance](#radiance)** · **[Speech-to-speech](#speech-to-speech)** · **[Everything else](#everything-else)** · **[How it works](#how-it-works)** · **[Install](#install)** · **[Docs](#documentation)**
 
 </div>
 
-The Forge turns one machine into a private AI server. You choose models in a web page; it loads them into GPU memory when they are needed,
-makes room when memory runs short, and serves them to your apps through one OpenAI-compatible address.
+You have a machine with a lot of memory and an AMD GPU that can reach all of it — a Ryzen AI Max+ 395 "Strix Halo" box, say — and you want several language models on it, used by the apps you already use.
 
-It is built for AMD Strix Halo machines, where the CPU and GPU share one large pool of memory.
+Running one model is the easy part. Several do not fit in memory at once, so somebody has to decide which one is loaded, and when to move one out to make room for another. That decision is the actual job, and it is usually done by hand.
+
+The Forge does that job. You choose models in a web page. It loads a model when a request asks for one, makes room when memory runs short, and serves everything through one OpenAI-compatible address. It also runs a second engine, Radiance, beside llama.cpp, and it can hold a spoken conversation out loud.
+
+## Watch it work
+
+<video controls width="100%" src="https://raw.githubusercontent.com/jsaigou/the-forge/main/docs/assets/forge-v0.8-tour.mp4"></video>
+
+**[Download the tour](docs/assets/forge-v0.8-tour.mp4)** — 1:47, 7.8 MB, no audio.
+
+| | |
+|---|---|
+| **0:00** | The console: dashboard, models, scheduling, voices, settings and Smith on one machine |
+| **0:11** | Memory in use right now, what each request cost, and the history behind those numbers |
+| **0:28** | Model catalog and Add Model: search Hugging Face, pick the file that fits your memory, run the checks before anything downloads · [Adding a model](docs/adding-a-model.md) |
+| **0:56** | Voice Studio and talk-studio: the voices you made, then a model you can interrupt mid-sentence · [Speech-to-speech](docs/speech-to-speech.md) |
+| **1:17** | Profiling configs side by side on your own hardware, and the scheduler deciding what to load · [Scheduler](docs/scheduler.md) |
+| **1:31** | Smith, the built-in operator: a health check that explains a problem and proposes a fix you approve · [Pitfalls](docs/pitfalls.md) |
 
 ## Radiance
 
@@ -66,15 +82,44 @@ TALK_STUDIO_LISTEN=127.0.0.1:8092 TALK_STUDIO_DUPLEX_URL=http://127.0.0.1:8086 \
 | **Load on demand** | Four model slots share the memory. A request loads its model; idle models are unloaded when space is needed. |
 | **One API** | An OpenAI-compatible router (`a0`) in front of your local models and cloud providers, with failover, usage and cost tracking. |
 | **Add models** | Search Hugging Face, see which files fit your memory, check, download. llama.cpp is built for you with Vulkan, and with ROCm (needed above about 63 GB) where its development files are installed. |
-| **Text-to-speech** | The installer sets up preset voices. Voice cloning and voice design need engines you set up yourself. [Voice Studio](https://github.com/jsaigou/forge-voice-studio) is the app for making voices. |
 | **Measure** | Profile llama.cpp models on your hardware and compare them side by side. |
 | **Look after itself** | Smith, a built-in agent, runs health checks and proposes fixes you can approve. |
+| **Text-to-speech** | The installer sets up preset voices. Voice cloning and voice design need engines you set up yourself. [Voice Studio](https://github.com/jsaigou/forge-voice-studio) is the app for making voices. |
 | **For agents** | An MCP server to load, unload and reserve models. |
 | **Two languages** | Web console and command line in English and Japanese. |
 
 <p align="center">
-  <img src="docs/assets/add-model-demo.gif" alt="Searching Hugging Face for a model, picking a file that fits in memory, and running the checks before download" width="80%">
+  <img src="docs/assets/console-light-dark.png" width="100%" alt="The web console in both themes: model bays, live memory use and what each bay holds">
 </p>
+
+<table>
+<tr>
+<td width="50%"><img src="docs/assets/add-model-dark.png" width="100%" alt="Add Model open on a Hugging Face search, with file sizes checked against this machine's memory"><br><sub>Add a model: search Hugging Face, pick a file, run the checks.</sub></td>
+<td width="50%"><img src="docs/assets/benchmarks-dark.png" width="100%" alt="Benchmarks and profiling: a table of configs with profile status and measurements"><br><sub>Measure: profile configs on your own hardware, and see which are out of date.</sub></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/assets/smith-chat-dark.png" width="100%" alt="Smith answering a health question, with the checks it ran"><br><sub>Smith: ask about health, get an answer with the evidence behind it.</sub></td>
+<td width="50%"><img src="docs/assets/actioncard-dark.png" width="100%" alt="Smith's suggestion queue: a proposed runbook step with risk badge and verify text"><br><sub>Proposed fixes: each with its risk, and what it will verify after.</sub></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/assets/routing-dark.png" width="100%" alt="Model provider routing: provider nodes and model nodes, colored by live link health"><br><sub>One router: local models and cloud providers behind one address.</sub></td>
+<td width="50%"><img src="docs/assets/engines-dark.png" width="100%" alt="Engines page: the always-on embedding, speech-to-text and text-to-speech services"><br><sub>Always-on services: embeddings, speech in, speech out.</sub></td>
+</tr>
+</table>
+
+## How it works
+
+Three things carry most of the design, in plain terms:
+
+- **Memory is the budget, not disk.** Four slots share one pool, and a load only starts once a fit gate has checked the model's real footprint
+  against the memory actually available. [Slots and the memory ceiling →](docs/how-it-works.md#memory-slots-and-the-gtt-ceiling)
+- **One address, whatever is loaded.** Apps talk to the router, never to a port that may or may not be holding a model. Ask for a model that
+  isn't loaded and it loads, holding your request. [The router →](docs/how-it-works.md#the-router-identity-not-address)
+- **Two engines, checked after launch.** llama.cpp and Radiance each need different flags; what an engine reports back is compared with what was
+  asked for before a config is trusted. [Engines →](docs/how-it-works.md#engines-and-what-each-one-needs)
+
+Numbers we measured, and what they cost us in wall-clock time: [How it works](docs/how-it-works.md) ·
+[Why The Forge, and when not to pick it](docs/why-the-forge.md)
 
 ## How it fits together
 
@@ -113,6 +158,8 @@ forge tui                      # full-screen terminal console
 
 | Guide | |
 |---|---|
+| [Why The Forge](docs/why-the-forge.md) | what it does that other tools leave to you, and when not to pick it |
+| [How it works](docs/how-it-works.md) | memory, slots, the router, engines, and measured numbers |
 | [Radiance](docs/radiance.md) | engine, models and settings |
 | [Speech-to-speech](docs/speech-to-speech.md) | talk to a full-duplex model |
 | [Adding a model](docs/adding-a-model.md) | from Hugging Face to a working config |

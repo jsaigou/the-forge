@@ -20,6 +20,11 @@ import (
 // exactly one of the four resolveModalities branches.
 func seedModalityCatalog(t *testing.T, ctx context.Context, cat store.Catalog, modelModalities []string, hasMmproj, mmprojMissing bool, cfgOverride *[]string) int64 {
 	t.Helper()
+	return seedModalityCatalogOn(t, ctx, cat, "llama.cpp", modelModalities, hasMmproj, mmprojMissing, cfgOverride)
+}
+
+func seedModalityCatalogOn(t *testing.T, ctx context.Context, cat store.Catalog, engineName string, modelModalities []string, hasMmproj, mmprojMissing bool, cfgOverride *[]string) int64 {
+	t.Helper()
 	mdlID, _ := cat.CreateModel(ctx, store.Model{
 		Name: "Test Omni Model", Modalities: modelModalities,
 	})
@@ -35,7 +40,7 @@ func seedModalityCatalog(t *testing.T, ctx context.Context, cat store.Catalog, m
 			IsAuxiliary: true, ArtifactType: "mmproj", Missing: mmprojMissing,
 		})
 	}
-	eng, _ := cat.EngineByName(ctx, "llama.cpp")
+	eng, _ := cat.EngineByName(ctx, engineName)
 	configID, _ := cat.CreateConfig(ctx, store.Config{
 		Name: "test-omni", VariantID: varID, WeightArtifactID: weightID,
 		EngineID: eng.ID, MMProjArtifactID: mmprojID, NCtx: 4096,
@@ -128,6 +133,24 @@ func TestConfigCards_Modalities_InheritFromModel(t *testing.T) {
 	c := cards[0]
 	if !stringSlicesEqual(c.Modalities, []string{"text", "vision", "audio"}) {
 		t.Errorf("Modalities: got %+v, want [text vision audio]", c.Modalities)
+	}
+	if len(c.ModalitiesUnavailable) != 0 {
+		t.Errorf("ModalitiesUnavailable: got %+v, want none", c.ModalitiesUnavailable)
+	}
+}
+
+// A Radiance config's .rad carries the vision tower, so the card must inherit the model's vision with no mmproj
+// artifact linked (and report no "no mmproj linked" gap).
+func TestConfigCards_Modalities_RadianceWithoutMmproj(t *testing.T) {
+	db := openStore(t)
+	ctx := context.Background()
+	seedModalityCatalogOn(t, ctx, db.Catalog(), "Radiance 2.x", []string{"text", "vision"}, false, false, nil)
+	reg := registry.New(db.Catalog(), nil, nil)
+
+	cards, _ := reg.Cards(ctx, time.Time{})
+	c := cards[0]
+	if !stringSlicesEqual(c.Modalities, []string{"text", "vision"}) {
+		t.Errorf("Modalities: got %+v, want [text vision]", c.Modalities)
 	}
 	if len(c.ModalitiesUnavailable) != 0 {
 		t.Errorf("ModalitiesUnavailable: got %+v, want none", c.ModalitiesUnavailable)
