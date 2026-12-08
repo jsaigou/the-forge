@@ -8,10 +8,11 @@ package smith
 // What it checks (each unverifiable item is reported as "cannot verify", never as a failure):
 //   - /sys/module/amdgpu/parameters/cwsr_enable reads 1. The exact path is UNVERIFIED on the host; a missing file means "cannot verify".
 //   - every absolute path named by a launch_env value of an active Radiance build exists and is not group/world-writable.
-//   - RADIANCE_HOME (from a build's launch_env, else the process environment) and its libhalo* plugin entries are not group/world-writable.
+//   - RADIANCE_HOME as a build's launch_env names it, and that directory's libhalo* plugin entries, are not group/world-writable.
 //
-// The build's launch_env column is added on another branch (phase-1b-f-core). Until it lands, BuildLaunchEnvReader is nil, the env map is empty and
-// only the cwsr and process-environment RADIANCE_HOME checks run; once it lands, wiring a reader into CheckEnv.RadianceBuildEnv activates the rest.
+// The launch environment is read from the catalog's builds (store.Build.LaunchEnv, migration 0106) unless CheckEnv.RadianceBuildEnv supplies one (tests).
+// The daemon's own process environment is NOT consulted: the engine is started by the slot shim from the build's launch_env, so the daemon's RADIANCE_HOME
+// (if it even has one) says nothing about what the engine loads. A build that sets no RADIANCE_HOME has nothing to verify here.
 
 import (
 	"context"
@@ -51,10 +52,18 @@ func (osHostFS) Stat(p string) (fs.FileInfo, error)      { return os.Stat(p) }
 func (osHostFS) ReadDir(p string) ([]fs.DirEntry, error) { return os.ReadDir(p) }
 func (osHostFS) Getenv(k string) string                  { return os.Getenv(k) }
 
-// noBuildLaunchEnv is the nil-safe default: no build carries a launch environment.
-type noBuildLaunchEnv struct{}
+// catalogLaunchEnv is the default reader: the launch_env of the builds the catalog already returned.
+type catalogLaunchEnv map[int64]map[string]string
 
-func (noBuildLaunchEnv) BuildLaunchEnv(int64) (map[string]string, error) { return nil, nil }
+func (c catalogLaunchEnv) BuildLaunchEnv(id int64) (map[string]string, error) { return c[id], nil }
+
+func launchEnvOf(builds []store.Build) catalogLaunchEnv {
+	m := make(catalogLaunchEnv, len(builds))
+	for _, b := range builds {
+		m[b.ID] = b.LaunchEnv
+	}
+	return m
+}
 
 func (e *CheckEnv) hostFS() HostFS {
 	if e.Host != nil {
@@ -118,6 +127,15 @@ func radianceNotInUse(env *CheckEnv) bool {
 	return len(builds) == 0 && !hasConfig
 }
 
+func containsString(l []string, v string) bool {
+	for _, x := range l {
+		if x == v {
+			return true
+		}
+	}
+	return false
+}
+
 // groupWorldWritable reports whether mode grants write to group or others.
 func groupWorldWritable(m fs.FileMode) bool { return m.Perm()&0o022 != 0 }
 
@@ -159,10 +177,10 @@ func runRadianceHostPrereqs(ctx context.Context, env *CheckEnv) Finding {
 	// 2. launch_env paths of the active Radiance builds, and RADIANCE_HOME.
 	reader := env.RadianceBuildEnv
 	if reader == nil {
-		reader = noBuildLaunchEnv{}
+		reader = launchEnvOf(builds)
 	}
 	checkedPaths := map[string]bool{}
-	home := ""
+	var homes []string // every distinct RADIANCE_HOME a build names, in build order
 	for _, b := range builds {
 		lenv, err := reader.BuildLaunchEnv(b.ID)
 		if err != nil {
@@ -175,8 +193,8 @@ func runRadianceHostPrereqs(ctx context.Context, env *CheckEnv) Finding {
 		}
 		sort.Strings(keys)
 		for _, k := range keys {
-			if k == "RADIANCE_HOME" && home == "" {
-				home = lenv[k]
+			if k == "RADIANCE_HOME" && lenv[k] != "" && !containsString(homes, lenv[k]) {
+				homes = append(homes, lenv[k])
 			}
 			for _, p := range strings.Split(lenv[k], ":") {
 				if !filepath.IsAbs(p) || checkedPaths[p] {
@@ -195,43 +213,45 @@ func runRadianceHostPrereqs(ctx context.Context, env *CheckEnv) Finding {
 			}
 		}
 	}
-	if home == "" {
-		home = host.Getenv("RADIANCE_HOME")
-	}
-	if home != "" {
-		if info, err := host.Stat(home); err != nil {
-			if errors.Is(err, fs.ErrNotExist) {
-				problems = append(problems, fmt.Sprintf("RADIANCE_HOME %s does not exist", home))
-			} else {
+	for _, home := range homes {
+		if !filepath.IsAbs(home) {
+			// The launch_env path loop above looks only at absolute paths, so a relative home was never checked there. Resolving it against the
+			// daemon's own working directory would judge the wrong place: say it cannot be verified (review finding 29).
+			unverified = append(unverified, fmt.Sprintf("RADIANCE_HOME %q is not an absolute path, so it cannot be checked", home))
+			continue
+		}
+		info, err := host.Stat(home)
+		if err != nil {
+			if !errors.Is(err, fs.ErrNotExist) { // a missing home is already a launch_env path problem above
 				unverified = append(unverified, fmt.Sprintf("RADIANCE_HOME %s (%v)", home, err))
 			}
-		} else {
-			if groupWorldWritable(info.Mode()) {
-				problems = append(problems, fmt.Sprintf("RADIANCE_HOME %s is group- or world-writable", home))
+			continue
+		}
+		if groupWorldWritable(info.Mode()) {
+			problems = append(problems, fmt.Sprintf("RADIANCE_HOME %s is group- or world-writable", home))
+		}
+		entries, err := host.ReadDir(home)
+		if err != nil {
+			unverified = append(unverified, fmt.Sprintf("RADIANCE_HOME %s plugin entries (%v)", home, err))
+		}
+		for _, de := range entries {
+			if !strings.HasPrefix(de.Name(), "libhalo") {
+				continue
 			}
-			entries, err := host.ReadDir(home)
-			if err != nil {
-				unverified = append(unverified, fmt.Sprintf("RADIANCE_HOME %s plugin entries (%v)", home, err))
-			}
-			for _, de := range entries {
-				if !strings.HasPrefix(de.Name(), "libhalo") {
-					continue
-				}
-				p := filepath.Join(home, de.Name())
-				pi, err := host.Stat(p)
-				switch {
-				case err != nil:
-					unverified = append(unverified, fmt.Sprintf("%s (%v)", p, err))
-				case groupWorldWritable(pi.Mode()):
-					problems = append(problems, fmt.Sprintf("plugin %s is group- or world-writable", p))
-				}
+			p := filepath.Join(home, de.Name())
+			pi, err := host.Stat(p)
+			switch {
+			case err != nil:
+				unverified = append(unverified, fmt.Sprintf("%s (%v)", p, err))
+			case groupWorldWritable(pi.Mode()):
+				problems = append(problems, fmt.Sprintf("plugin %s is group- or world-writable", p))
 			}
 		}
 	}
 
 	sort.Strings(problems)
 	sort.Strings(unverified)
-	ev := map[string]any{"radiance_builds": len(builds), "problems": problems, "cannot_verify": unverified, "radiance_home_set": home != ""}
+	ev := map[string]any{"radiance_builds": len(builds), "problems": problems, "cannot_verify": unverified, "radiance_homes": len(homes)}
 	if len(problems) > 0 {
 		summary := "Radiance host prerequisite not met: " + problems[0]
 		if len(problems) > 1 {

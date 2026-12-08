@@ -92,19 +92,24 @@ func TestHiddenModelAnswersModelNotRoutable(t *testing.T) {
 }
 
 func TestRequestModalities(t *testing.T) {
+	part := func(kind string) map[string]any {
+		return map[string]any{"messages": []any{map[string]any{"content": []any{map[string]any{"type": kind}}}}}
+	}
 	cases := []struct {
-		name          string
-		body          map[string]any
-		vision, audio bool
+		name string
+		body map[string]any
+		want inputNeeds
 	}{
-		{"string content", map[string]any{"messages": []any{map[string]any{"content": "hi"}}}, false, false},
-		{"text part", map[string]any{"messages": []any{map[string]any{"content": []any{map[string]any{"type": "text"}}}}}, false, false},
-		{"image part", map[string]any{"messages": []any{map[string]any{"content": []any{map[string]any{"type": "image_url"}}}}}, true, false},
-		{"audio part", map[string]any{"messages": []any{map[string]any{"content": []any{map[string]any{"type": "input_audio"}}}}}, false, true},
+		{"string content", map[string]any{"messages": []any{map[string]any{"content": "hi"}}}, inputNeeds{}},
+		{"text part", part("text"), inputNeeds{}},
+		{"image part", part("image_url"), inputNeeds{vision: true}},
+		{"audio part", part("input_audio"), inputNeeds{audio: true}},
+		{"video part", part("video_url"), inputNeeds{video: true}},
+		{"input_video part", part("input_video"), inputNeeds{video: true}},
 	}
 	for _, c := range cases {
-		if v, a := requestModalities(c.body); v != c.vision || a != c.audio {
-			t.Errorf("%s: got vision=%v audio=%v, want %v %v", c.name, v, a, c.vision, c.audio)
+		if got := requestModalities(c.body); got != c.want {
+			t.Errorf("%s: got %+v, want %+v", c.name, got, c.want)
 		}
 	}
 }

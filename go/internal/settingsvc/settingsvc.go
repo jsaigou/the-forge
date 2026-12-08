@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"path/filepath"
 	"strings"
 
@@ -39,14 +40,14 @@ func init() {
 		"infra.cost", "infra.external_tools", "infra.memory", "infra.monitor", "infra.paths.rocm_bin", "infra.paths.vulkan_bin", "infra.paths", "infra.ports",
 		"infra.router", "infra.scheduler", "infra.server", "infra.service_icons", "infra.service_links", "infra.tailscale",
 		"metrics.retention_days", "metrics.sample_interval_s",
-		"router.busy_mode", "router.capability_substitution", "router.provider_failover",
+		"router.busy_mode", "router.capability_substitution", "router.max_video_body_mib", "router.provider_failover",
 		"scheduler.config",
 		"usage.inject_stream_usage", "wizard.completed",
-		"smith.auto_handoff_cloud", "smith.auto_recover_device_lost", "smith.autonomy", "smith.binaries.enabled",
+		"smith.artifact_hashes", "smith.artifact_revisions", "smith.auto_handoff_cloud", "smith.auto_recover_device_lost", "smith.autonomy", "smith.binaries.enabled",
 		"smith.binaries.tracked", "smith.blocked_work.path", "smith.brain_chain", "smith.brain_residency",
 		"smith.build_refresh.forks", "smith.build_refresh.watchlist", "smith.comfyui.enabled", "smith.comfyui.keep_files",
-		"smith.comfyui.model_roots", "smith.comfyui.unit", "smith.comfyui.url", "smith.comfyui.workflow_dirs",
-		"smith.failopen_budget_ms", "smith.handoff_offerings", "smith.language_ja_enabled", "smith.mesh.services",
+		"smith.comfyui.model_roots", "smith.comfyui.unit", "smith.comfyui.url", "smith.comfyui.workflow_dirs", "smith.duplex.unit",
+		"smith.handoff_offerings", "smith.language_ja_enabled", "smith.mesh.services",
 		"smith.missed_patterns", "smith.model", "smith.retention", "smith.schedule", "smith.self_review", "smith.settings",
 		"smith.tailscale.watch_peers", "smith.thresholds", "smith.tools", "smith.turn_budget",
 		"smith.web.cache_ttl", "smith.web.customfetch", "smith.web.customsearch", "smith.web.direct", "smith.web.enabled",
@@ -86,6 +87,10 @@ var validators = map[string]Validator{
 	"smith.binaries.tracked":        trackedBinaries,
 	"smith.build_refresh.forks":     buildRefreshForks,
 	"smith.build_refresh.watchlist": stringList,
+	"smith.duplex.unit":             systemdUnitName,
+	"smith.comfyui.unit":            systemdUnitName,
+	"smith.comfyui.url":             httpBaseURL,
+	"router.max_video_body_mib":     videoBodyMiB,
 }
 
 // Check validates a write of raw to key. A key nothing reads is refused unless force is set; a value that is not
@@ -114,6 +119,16 @@ func boolean(raw json.RawMessage) error {
 	return nil
 }
 
+// videoBodyMiB is a0's size limit for a chat request carrying video: at least the ordinary 32 MiB, at most the 512 MiB
+// the engines take by default.
+func videoBodyMiB(raw json.RawMessage) error {
+	var n *int
+	if err := json.Unmarshal(raw, &n); err != nil || n == nil || *n < 32 || *n > 512 {
+		return fmt.Errorf("must be a whole number of MiB from 32 to 512")
+	}
+	return nil
+}
+
 // absolutePathList is a non-empty array of absolute directories (the roots a catalog build binary may live under).
 func absolutePathList(raw json.RawMessage) error {
 	var l []string
@@ -129,6 +144,101 @@ func absolutePathList(raw json.RawMessage) error {
 		}
 		if filepath.Clean(p) == "/" {
 			return fmt.Errorf("entry %d: / would allow every binary on the host", i)
+		}
+	}
+	return nil
+}
+
+// jsonString decodes a JSON string and refuses everything else, JSON null included: unmarshalling null into a plain string succeeds as a no-op and
+// would store "null", which every reader then sees as "not set" (review finding 25). Decoding into *string keeps null distinguishable.
+func jsonString(raw json.RawMessage) (string, bool) {
+	var p *string
+	if err := json.Unmarshal(raw, &p); err != nil || p == nil {
+		return "", false
+	}
+	return *p, true
+}
+
+// unitTypeSuffixes are systemd's unit types. A unit setting names a SERVICE without its suffix; any typed name (even a non-service one copied from
+// `systemctl list-units`) can never be found because the collector appends ".service".
+var unitTypeSuffixes = []string{".service", ".socket", ".target", ".timer", ".mount", ".automount", ".path", ".slice", ".scope", ".device", ".swap"}
+
+// systemdUnitName is a JSON string naming a systemd service unit WITHOUT the ".service" suffix (the collector appends it, so "forge-duplex.service" would
+// ask systemd for "forge-duplex.service.service" and never be found). The empty string is allowed and means "not configured". A wrong shape used to be
+// accepted and then read as "not set", which hid the mistake.
+func systemdUnitName(raw json.RawMessage) error {
+	name, ok := jsonString(raw)
+	if !ok {
+		return fmt.Errorf("must be a JSON string naming a systemd unit, for example \"forge-duplex\"")
+	}
+	switch {
+	case name == "":
+		return nil
+	case len(name) > 255:
+		return fmt.Errorf("is too long for a unit name")
+	case strings.HasPrefix(name, ".") || strings.HasSuffix(name, ".") || strings.Contains(name, ".."):
+		// systemd's own unit_name_is_valid refuses a leading dot and "..", and the collector appends ".service", so a trailing dot would become
+		// "name..service": such a name can never resolve.
+		return fmt.Errorf("is not a valid unit name (it must not start or end with a dot or contain \"..\", got %q)", name)
+	}
+	for _, suf := range unitTypeSuffixes {
+		if strings.HasSuffix(name, suf) {
+			return fmt.Errorf("name the unit without the %s suffix (got %q): the collector appends .service itself, so a typed name is never found", suf, name)
+		}
+	}
+	for _, r := range name {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune(":_.@-", r)) {
+			return fmt.Errorf("contains a character systemd does not allow in a unit name (%q)", r)
+		}
+	}
+	return nil
+}
+
+// httpBaseURL is a JSON string holding an http or https URL that names a host (optionally with a port): the address a service is reached at. No
+// credentials (a password in a setting would be read back and logged by anything that prints settings), no query or fragment, no whitespace or control
+// characters. The empty string is allowed and means "not configured". A wrong shape used to be accepted and then read as a port-less or unreachable
+// service, which hid the mistake.
+func httpBaseURL(raw json.RawMessage) error {
+	s, ok := jsonString(raw)
+	if !ok {
+		return fmt.Errorf("must be a JSON string holding an http or https URL, for example \"http://127.0.0.1:3001\"")
+	}
+	if s == "" {
+		return nil
+	}
+	if len(s) > 2048 {
+		return fmt.Errorf("is too long for a URL")
+	}
+	for _, r := range s {
+		if r <= ' ' || r == 0x7f {
+			return fmt.Errorf("must not contain spaces or control characters")
+		}
+	}
+	if strings.ContainsAny(s, "?#") {
+		return fmt.Errorf("must not carry a query string or fragment (got %q)", s)
+	}
+	u, err := url.Parse(s)
+	if err != nil {
+		return fmt.Errorf("is not a valid URL: %v", err)
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return fmt.Errorf("must start with http:// or https:// (got %q)", s)
+	}
+	if u.User != nil {
+		return fmt.Errorf("must not carry credentials (user:password@)")
+	}
+	if u.Hostname() == "" {
+		return fmt.Errorf("must name a host (got %q)", s)
+	}
+	if p := u.Port(); p != "" {
+		n := 0
+		if len(p) <= 5 { // longer cannot be a port, and would overflow the sum below
+			for _, r := range p {
+				n = n*10 + int(r-'0')
+			}
+		}
+		if len(p) > 5 || n < 1 || n > 65535 {
+			return fmt.Errorf("port must be between 1 and 65535 (got %s)", p)
 		}
 	}
 	return nil

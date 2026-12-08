@@ -77,6 +77,11 @@ func engineRequiresMMProj(ctx context.Context, lk ConfigLookup, cfg Config) bool
 	return spec.RequiresMMProj
 }
 
+// EngineRequiresMMProj reports whether cfg's engine takes its encoders from a separate projector file.
+func EngineRequiresMMProj(ctx context.Context, lk ConfigLookup, cfg Config) bool {
+	return engineRequiresMMProj(ctx, lk, cfg)
+}
+
 // ResolvedConfig is what one Config can do, with the Model it resolves to.
 type ResolvedConfig struct {
 	Model  Model

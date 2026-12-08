@@ -71,7 +71,8 @@ TALK_STUDIO_LISTEN=127.0.0.1:8092 TALK_STUDIO_DUPLEX_URL=http://127.0.0.1:8086 \
 # open http://localhost:8092 and wear headphones
 ```
 
-> Speech-to-speech is early. The installer does not set it up yet; the guide takes you through it by hand.
+> Speech-to-speech is early. `sudo ./install.sh --target=public --haru` builds the engine, downloads Haru-4B (9.8 GiB) and starts
+> `forge-duplex`; you run talk-studio yourself. The guide covers both.
 
 **[Set up speech-to-speech →](docs/speech-to-speech.md)**
 
@@ -85,7 +86,9 @@ TALK_STUDIO_LISTEN=127.0.0.1:8092 TALK_STUDIO_DUPLEX_URL=http://127.0.0.1:8086 \
 | **Measure** | Profile llama.cpp models on your hardware and compare them side by side. |
 | **Look after itself** | Smith, a built-in agent, runs health checks and proposes fixes you can approve. |
 | **Text-to-speech** | The installer sets up preset voices. Voice cloning and voice design need engines you set up yourself. [Voice Studio](https://github.com/jsaigou/forge-voice-studio) is the app for making voices. |
-| **For agents** | An MCP server to load, unload and reserve models. |
+| **Pictures** | Send images to vision models through the same API. |
+| **Speech-to-text and embeddings** | Optional installer steps; both are served by the router. |
+| **For agents** | One OpenAI-compatible endpoint that loads whatever model a request names. |
 | **Two languages** | Web console and command line in English and Japanese. |
 
 <p align="center">
@@ -139,6 +142,10 @@ sudo ./install.sh --target=public
 | Option | Adds or changes |
 |---|---|
 | `--speech=kokoro` | Text-to-speech with preset voices, and Voice Studio |
+| `--haru` | Speech-to-speech with Haru-4B (see above) |
+| `--stt` | Speech-to-text (Qwen3-ASR, on the processor) |
+| `--embeddings` | An embeddings engine |
+| `--comfyui` | ComfyUI for image and video generation. Installed, never started for you. |
 | `--no-radiance` | Skips the Radiance engine |
 | `--no-llama` | Skips building llama.cpp |
 

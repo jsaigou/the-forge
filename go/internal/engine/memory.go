@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/jsaigou/the-forge/internal/collector"
@@ -233,22 +234,40 @@ func (m *Manager) slotHolding(cfg *config.Config, slot string) slotHolding {
 	if !ok {
 		return slotHolding{}
 	}
-	var h slotHolding
-	if sc.Unit != "" && m.d.Sys != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		if pid, err := m.d.Sys.MainPID(ctx, sc.Unit); err == nil && pid != 0 {
-			h.gpu = float64(m.d.Proc.GPUMemoryBytes(int(pid)))
-		}
-	}
-	for _, pid := range m.slotPIDs(map[int]bool{sc.Port: true}) {
-		h.rss += m.d.Proc.RSSBytes(pid)
-		h.private += m.d.Proc.PrivateRSSBytes(pid)
-	}
+	h := m.unitHolding(sc.Unit, sc.Port)
 	if h.gpu == 0 && h.rss == 0 {
 		model, mmproj := m.SlotWeightPaths(slot)
 		w := float64(collector.WeightSetSizeBytes(model, mmproj, cfg.Paths.ModelsDir))
 		h = slotHolding{gpu: w}
+	}
+	return h
+}
+
+// specialistHolding measures what unloading a specialist-pool member in slot recovers. It uses the same live figures as a model slot: the
+// unit's GPU memory plus the engine process's resident memory (the pool's own eviction path credits its declared estimate instead; this is
+// what the process actually holds, which is what the host and GTT bounds see).
+func (m *Manager) specialistHolding(cfg *config.Config, slot string) slotHolding {
+	sc, ok := cfg.SpecialistSlots[slot]
+	if !ok {
+		return slotHolding{}
+	}
+	h := m.unitHolding(sc.Unit, sc.Port)
+	return h
+}
+
+// unitHolding is the live GPU + resident measurement shared by model and specialist slots.
+func (m *Manager) unitHolding(unit string, port int) slotHolding {
+	var h slotHolding
+	if unit != "" && m.d.Sys != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		if pid, err := m.d.Sys.MainPID(ctx, unit); err == nil && pid != 0 {
+			h.gpu = float64(m.d.Proc.GPUMemoryBytes(int(pid)))
+		}
+	}
+	for _, pid := range m.slotPIDs(map[int]bool{port: true}) {
+		h.rss += m.d.Proc.RSSBytes(pid)
+		h.private += m.d.Proc.PrivateRSSBytes(pid)
 	}
 	return h
 }
@@ -273,7 +292,12 @@ type Plan struct {
 	Evict        []string // slots to evict first, smallest footprint first
 	EvictComfyUI bool     // stopping ComfyUI is also required to fit
 	ComfyUIBytes float64  // ComfyUI's measured footprint (when EvictComfyUI)
-	Message      string
+	// EvictSpecialists names idle on-demand specialist-pool members to unload to free the missing memory, least recently used first. The
+	// scheduler executes them through its Specialist seam; the engine never stops a specialist itself. They are counted only when the loaded
+	// LLM slots cannot free enough, and are preferred over stopping ComfyUI (an idle model engine reloads on demand; a service stop can lose work).
+	EvictSpecialists []string
+	SpecialistBytes  float64 // their summed measured footprint (when EvictSpecialists is non-empty)
+	Message          string
 }
 
 // modeNeedEstimate is FitPlan's need-bytes derivation for any mode: a
@@ -455,6 +479,27 @@ func (m *Manager) FitPlan(modeName string) (Plan, error) {
 		recovered = freed()
 	}
 
+	// Idle on-demand specialists next: they hold host/GTT memory like any other engine and reload when next needed, so an idle one is a
+	// better recovery step than stopping a whole service. The pool gates the list (running, idle past its threshold, no request in flight,
+	// no lease); the engine only measures. They are counted only when the loaded LLM slots alone cannot free enough.
+	var evictSpecialists []string
+	specialistBytes := 0.0
+	if effectiveFree+recovered < needBytes && m.d.ReclaimableSpecialists != nil {
+		for _, slot := range m.d.ReclaimableSpecialists() {
+			if effectiveFree+recovered >= needBytes {
+				break
+			}
+			h := m.specialistHolding(cfg, slot)
+			if h.total() <= 0 {
+				continue
+			}
+			evictSpecialists = append(evictSpecialists, slot)
+			specialistBytes += float64(h.total())
+			after = h.returnedTo(after)
+			recovered = freed()
+		}
+	}
+
 	// ComfyUI as an eviction candidate (S1, operator feedback F3): its GTT
 	// footprint counts against the same budget, so when the loaded slots
 	// alone cannot free enough — and only then — the plan offers stopping
@@ -471,27 +516,32 @@ func (m *Manager) FitPlan(modeName string) (Plan, error) {
 	}
 
 	if effectiveFree+recovered >= needBytes {
-		if comfyBytes > 0 {
-			m.logf("fit %s: OK after evicting %v + stopping ComfyUI (%.1f GiB) (need %.1f GiB, free %.1f GiB + %.1f GiB recovered)",
-				modeName, evict, comfyBytes/(1<<30), needGiB, freeGiB, (recovered-comfyBytes)/(1<<30))
-			p := Plan{NeedBytes: needBytes, FreeBytes: effectiveFree, Evict: evict,
-				EvictComfyUI: true, ComfyUIBytes: comfyBytes,
-				Message: fmt.Sprintf("Needs %v evicted and ComfyUI stopped to fit", evict)}
-			if len(evict) > 0 {
-				p.Slot = evict[0] // land in the first slot eviction frees
-			} else if len(freeSlots) > 0 {
-				// Memory was the only blocker — a bay is already open.
-				p.Fits = true
-				p.Slot = freeSlots[0]
-				p.Message = "Fits after ComfyUI is stopped"
-			}
-			return p, nil
+		var needs []string
+		if len(evict) > 0 {
+			needs = append(needs, fmt.Sprintf("evict %v", evict))
 		}
-		m.logf("fit %s: OK after evicting %v (need %.1f GiB, free %.1f GiB + %.1f GiB recovered)",
-			modeName, evict, needGiB, freeGiB, recovered/(1<<30))
+		if len(evictSpecialists) > 0 {
+			needs = append(needs, fmt.Sprintf("unload idle specialist(s) %v", evictSpecialists))
+		}
+		if comfyBytes > 0 {
+			needs = append(needs, "stop ComfyUI")
+		}
+		m.logf("fit %s: OK after %v (need %.1f GiB, free %.1f GiB + %.1f GiB recovered)",
+			modeName, needs, needGiB, freeGiB, recovered/(1<<30))
 		p := Plan{NeedBytes: needBytes, FreeBytes: effectiveFree, Evict: evict,
-			Message: fmt.Sprintf("Needs %v evicted to fit", evict)}
-		p.Slot = evict[0] // land in the first slot eviction frees
+			EvictSpecialists: evictSpecialists, SpecialistBytes: specialistBytes}
+		if comfyBytes > 0 {
+			p.EvictComfyUI, p.ComfyUIBytes = true, comfyBytes
+		}
+		switch {
+		case len(evict) > 0:
+			p.Slot = evict[0] // land in the first slot eviction frees
+		case len(freeSlots) > 0:
+			// Memory was the only blocker — a bay is already open.
+			p.Fits = true
+			p.Slot = freeSlots[0]
+		}
+		p.Message = fmt.Sprintf("Needs %s to fit", strings.Join(needs, ", "))
 		return p, nil
 	}
 	m.logf("fit %s: REFUSED (need %.1f GiB > free %.1f GiB + %.1f GiB recoverable — nothing evicts far enough)",
@@ -504,11 +554,18 @@ func (m *Manager) FitPlan(modeName string) (Plan, error) {
 			float64(l.ModelBudget)/(1<<30), float64(l.HostTotal)/(1<<30), float64(l.OSFloor)/(1<<30),
 			float64(l.SpecialistDeclared)/(1<<30), float64(l.GrowthMargin)/(1<<30), l.Binding)
 	}
-	if comfyBytes > 0 {
+	switch {
+	case comfyBytes > 0 && len(evictSpecialists) > 0:
+		msg += fmt.Sprintf(" — even unloading the idle specialist(s) %v and stopping ComfyUI would not free enough", evictSpecialists)
+	case comfyBytes > 0:
 		msg += " — even stopping ComfyUI would not free enough"
-	} else if m.d.ComfyUIFootprintBytes == nil || m.d.ComfyUIFootprintBytes() == 0 {
+	case len(evictSpecialists) > 0:
+		msg += fmt.Sprintf(" — even unloading the idle specialist(s) %v would not free enough", evictSpecialists)
+	case m.d.ReclaimableSpecialists == nil && (m.d.ComfyUIFootprintBytes == nil || m.d.ComfyUIFootprintBytes() == 0):
 		msg += "; no other GPU memory holder can be freed"
 	}
+	// A refusal does not carry EvictSpecialists: the scheduler acts on that list, and stopping a member that would still not make room is worse
+	// than leaving it warm. The names still appear in the message so the operator can see what was counted.
 	return Plan{NeedBytes: needBytes, FreeBytes: effectiveFree, Message: msg}, nil
 }
 

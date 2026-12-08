@@ -135,7 +135,7 @@ type Sessions interface {
 // sk-<kind>-<keyid>-<secret> (see authz.ParseToken).
 type APIKey struct {
 	KeyID      string
-	Kind       string // forge | router | mcp
+	Kind       string // forge | router | mcp (mcp is retired since 2026-12-03: old rows remain so they can be listed and revoked)
 	Name       string
 	SecretHash string // Argon2id encoded; never logged
 	Role       string // forge kind only; "" otherwise

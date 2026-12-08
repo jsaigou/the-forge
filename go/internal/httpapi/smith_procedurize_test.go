@@ -77,7 +77,7 @@ func serverWithSmithProcedurize(t *testing.T, ident authz.Identity) (*Server, *s
 
 func TestSmithActionProcedurePreview_MappedKind(t *testing.T) {
 	s, _ := serverWithSmithProcedurize(t, authz.Identity{Name: "operator", Role: authz.RoleAdmin})
-	_, resp := createAction(t, s, smith.KindRestartForgeUnit, smith.RiskLow, map[string]any{"unit": "forge-stt"})
+	_, resp := createAction(t, s, smith.KindRestartForgeUnit, smith.RiskLow, map[string]any{"unit": "forge-comfyui"})
 	action := resp["action"].(map[string]any)
 	id := int64(action["id"].(float64))
 
@@ -107,7 +107,7 @@ func TestSmithActionProcedurePreview_UnmappedKind(t *testing.T) {
 
 func TestSmithActionProcedurize_EndToEnd(t *testing.T) {
 	s, _ := serverWithSmithProcedurize(t, authz.Identity{Name: "operator", Role: authz.RoleAdmin})
-	_, resp := createAction(t, s, smith.KindRestartForgeUnit, smith.RiskLow, map[string]any{"unit": "forge-stt"})
+	_, resp := createAction(t, s, smith.KindRestartForgeUnit, smith.RiskLow, map[string]any{"unit": "forge-comfyui"})
 	source := resp["action"].(map[string]any)
 	sourceID := int64(source["id"].(float64))
 
@@ -142,7 +142,7 @@ func TestSmithActionProcedurize_EndToEnd(t *testing.T) {
 
 func TestSmithActionProcedurize_NotPending(t *testing.T) {
 	s, _ := serverWithSmithProcedurize(t, authz.Identity{Name: "operator", Role: authz.RoleAdmin})
-	_, resp := createAction(t, s, smith.KindRestartForgeUnit, smith.RiskLow, map[string]any{"unit": "forge-stt"})
+	_, resp := createAction(t, s, smith.KindRestartForgeUnit, smith.RiskLow, map[string]any{"unit": "forge-comfyui"})
 	source := resp["action"].(map[string]any)
 	sourceID := int64(source["id"].(float64))
 

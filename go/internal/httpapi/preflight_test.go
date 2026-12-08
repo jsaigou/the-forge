@@ -31,7 +31,7 @@ func baseCandidate(t *testing.T) systemSettingsResponse {
 		t.Fatalf("write fake binary: %v", err)
 	}
 	return systemSettingsResponse{
-		Listen: ":15000", RouterListen: ":15001", MCPListen: ":15002",
+		Listen: ":15000", RouterListen: ":15001",
 		DBPath: filepath.Join(dir, "forge.db"), TTSUnit: "forge-tts",
 		ModelsDir: dir, SysconfigDir: dir, StateDir: dir, IconsDir: dir,
 		VulkanBin: bin, RocmBin: bin,
@@ -170,10 +170,10 @@ func TestPreflightSystemListenAddr(t *testing.T) {
 	}
 	defer ln.Close()
 	held := cand
-	held.MCPListen = ln.Addr().String()
+	held.RouterListen = ln.Addr().String()
 	_, fail = s.preflightSystem(context.Background(), held)
-	if fail["mcp_listen"] == "" {
-		t.Error("expected mcp_listen failure for an address already bound elsewhere")
+	if fail["router_listen"] == "" {
+		t.Error("expected router_listen failure for an address already bound elsewhere")
 	}
 
 	// Empty address is always an error, regardless of "unchanged" logic.

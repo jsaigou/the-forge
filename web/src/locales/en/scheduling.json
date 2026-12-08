@@ -8,7 +8,7 @@
   },
   "scheduled_jobs_title": "Scheduled jobs",
   "smart_queue": {
-    "title": "Smart queue · MCP",
+    "title": "Smart queue",
     "heading": "Live queue — one scheduler, many consumers",
     "empty": "Queue is empty.",
     "note": "Idle bays auto-unload after the configured timeout when a queued request needs the memory. Reservations take precedence over interactive loads."

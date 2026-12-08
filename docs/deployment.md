@@ -1,7 +1,7 @@
 # Deployment & Environment
 
-The Forge is a single Go binary (`forge`) serving the ops dashboard (`:5000`), the a0 router
-(`:8085`), and the MCP control surface (`:8095`) as one process, under one systemd unit
+The Forge is a single Go binary (`forge`) serving the ops dashboard (`:5000`), and the a0 router
+(`:8085`) as one process, under one systemd unit
 (`forge-daemon.service`).
 
 ## File Locations
@@ -57,10 +57,9 @@ every deploy.
 
 ## Systemd Units
 
-- `forge-daemon.service`: dashboard (:5000) + a0 router (:8085) + MCP (:8095) - single Go binary
+- `forge-daemon.service`: dashboard (:5000) + a0 router (:8085) - single Go binary
 - `forge-a1.service` … `forge-a4.service`: inference slots A1-A4 (default ports 8080/8081/8087/8088)
-- `forge-embedding.service`: CPU-only embedding server (permanent, always-on)
-- `forge-stt.service`: CPU-only speech-to-text server (permanent, always-on)
+- `forge-pool@<slot>.service`: specialist engines, including embeddings, speech-to-text and forced alignment, started and stopped by the daemon
 - `forge-tts.service`: text-to-speech server
 
 ## Inference Binaries
@@ -138,6 +137,11 @@ If running on an SELinux-enforcing host:
   sysconfig file and opts the host out of runtime auto-tuning), offers to provision mandatory
   model assets (`installer/provision.py --mandatory`), and prints next steps (mint a key, open
   the dashboard, `forge tui`).
+
+Optional steps on the public target: `--embeddings`, `--stt`, `--haru` and `--comfyui` (the latest ComfyUI
+release with its own ROCm PyTorch, both taken from the upstream servers on the day of the install,
+nothing pinned or mirrored; installed but never enabled or started, because it holds a lot of
+memory). Each is asked about on an interactive run and never taken by `--yes`.
 
 Pre-flight can be run standalone: `installer/preflight.sh [--json]`. Asset manifest:
 `installer/assets.manifest.json`; provisioner usage and the whole flow are documented in

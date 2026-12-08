@@ -104,11 +104,11 @@ func DefaultServiceIcons() map[string]string {
 }
 
 // Server holds listen addresses and the state-db location. Canonical V4
-// ports: dashboard 5000, a0 8085, MCP 8095 (never 8086 — forge-aligner).
+// ports: dashboard 5000, a0 8085 (never 8086 — forge-aligner). The MCP server on 8095 was removed on
+// 2026-12-03; a stored "mcp_listen" in infra.server is ignored when the config loads.
 type Server struct {
 	Listen       string `json:"listen"`        // dashboard + API, default "127.0.0.1:5000"
 	RouterListen string `json:"router_listen"` // a0, default ":8085"
-	MCPListen    string `json:"mcp_listen"`    // default ":8095"
 	DBPath       string `json:"db_path"`       // default "/var/lib/forge/forge.db"
 	TTSUnit      string `json:"tts_unit"`      // TTS systemd unit, default "forge-tts"
 	// CookieSecure controls the Secure attribute on the session cookie
@@ -499,9 +499,6 @@ func (c *Config) applyDefaults() {
 	}
 	if c.Server.RouterListen == "" {
 		c.Server.RouterListen = ":8085"
-	}
-	if c.Server.MCPListen == "" {
-		c.Server.MCPListen = ":8095"
 	}
 	if c.Server.CookieSecure == nil {
 		t := true

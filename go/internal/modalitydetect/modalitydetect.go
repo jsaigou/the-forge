@@ -22,6 +22,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -315,14 +316,19 @@ func (d *Detector) detect(ctx context.Context, infoPath, modelPath string) (radI
 // `radiance.encoder` value (vision and/or audio) makes the input set
 // authoritative; an unrecognized value is ignored and does not. `codec.encoder_depths` and
 // `codec.decoder_depths` describe a speech codec: the former adds audio input,
-// the latter audio output. Anything unrecognized is ignored.
+// the latter audio output. A vision encoder with `video_preprocessor.*` keys adds
+// video input. Anything unrecognized is ignored.
 func ParseRadInfo(meta string) radInfo {
 	var info radInfo
 	var input, output []string
+	videoPreprocessor := false
 	for _, line := range strings.Split(meta, "\n") {
 		fields := strings.Fields(line)
 		if len(fields) == 0 {
 			continue
+		}
+		if strings.HasPrefix(fields[0], "video_preprocessor.") {
+			videoPreprocessor = true
 		}
 		switch fields[0] {
 		case "radiance.encoder":
@@ -349,6 +355,10 @@ func ParseRadInfo(meta string) radInfo {
 		case "codec.decoder_depths":
 			output = appendUnique(output, "audio")
 		}
+	}
+	// Video runs through the vision tower, so it needs both: the encoder and the settings that say how frames are cut.
+	if videoPreprocessor && slices.Contains(input, "vision") {
+		input = append(input, "video")
 	}
 	info.input = input
 	info.output = output

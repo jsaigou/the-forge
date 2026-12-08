@@ -194,7 +194,7 @@ func (m *Manager) Load(ctx context.Context, modeName, slot string) Result {
 	// on the terminal shape — nothing fits even after every eviction — so
 	// the scheduler's own eviction flow (which re-runs FitPlan after each
 	// unload) still works. This choke point sees every caller: scheduler,
-	// dashboard load handler, MCP, smith.
+	// dashboard load handler, smith.
 	if newID := m.WeightIdentity(modeName); newID != "" {
 		sibling := ""
 		m.mu.Lock()
@@ -206,7 +206,7 @@ func (m *Manager) Load(ctx context.Context, modeName, slot string) Result {
 		}
 		m.mu.Unlock()
 		if sibling != "" {
-			if plan, err := m.FitPlan(modeName); err == nil && !plan.Fits && len(plan.Evict) == 0 && !plan.EvictComfyUI {
+			if plan, err := m.FitPlan(modeName); err == nil && !plan.Fits && len(plan.Evict) == 0 && !plan.EvictComfyUI && len(plan.EvictSpecialists) == 0 {
 				return Result{Success: false, Message: fmt.Sprintf(
 					"refusing to load %s: identical weights already resident via %s and there is no room for a second instance: %s",
 					modeName, sibling, plan.Message)}

@@ -131,6 +131,20 @@ render_polkit() {
     fi
 }
 
+# render_pool_launcher <source> <destination> <models folder>: the pool launcher accepts model files under the engine root, and under the one
+# folder written into it here. A folder already under the engine root needs nothing; one that cannot be written safely is left out with a warning.
+render_pool_launcher() {
+    local folder="${3%/}" safe='^/[A-Za-z0-9._ /+@-]+$'
+    cp "$1" "$2" || return 1
+    [[ "$folder/" == "${ENGINE_ROOT}/"* ]] && return 0
+    if [[ ! "$folder" =~ $safe || "$folder/" == */../* ]]; then
+        warn "The engine slots cannot be given the models folder '${3}' (it needs to be an absolute path of plain characters); catalog models there will not start in a slot"
+        return 0
+    fi
+    awk -v line="EXTRA_MODEL_ROOT='${folder}'" '$0 == "EXTRA_MODEL_ROOT=\"\"" { print line; next } { print }' "$1" >"$2" || return 1
+    grep -qxF "EXTRA_MODEL_ROOT='${folder}'" "$2" || warn "The models folder was not written into the engine slots' launcher"
+}
+
 # The program a unit starts is there.
 unit_program_present() {
     local program

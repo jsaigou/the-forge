@@ -48,7 +48,6 @@
       "hostname": "ホスト名",
       "dashboard_listen": "ダッシュボードリッスン",
       "a0_listen": "a0ルーターリッスン",
-      "mcp_listen": "MCPリッスン",
       "readonly_note": "透明性のためここでは読み取り専用です — 同じフィールドは危険ゾーンで、アーム+ステップアップ+事前確認を経て編集できます。"
     },
     "service_links": {
@@ -560,6 +559,14 @@
       "new_button": "+ 新しいコンフィグ",
       "edit": "編集"
     },
+    "caps_editor": {
+      "title": "チャットテンプレートの上書き",
+      "help": "llama.cpp 自身の /props プローブが誤って報告する、またはまったく検出できないチャットテンプレート機能を修正・補足します（ビルドが enable_thinking kwarg に対応しているかは自動では分からないため、操作者が指定します）。「自動」はこのコンフィグを最後に読み込んだときのプローブ結果を使います。「強制オン」「強制オフ」は常にそれより優先されます。",
+      "probe": "プローブ",
+      "auto": "自動（プローブを使用）",
+      "force_on": "強制オン",
+      "force_off": "強制オフ"
+    },
     "config_form": {
       "name_label": "名前 *",
       "variant_label": "バリアント *",
@@ -580,6 +587,7 @@
       "text_always": "テキスト(常時)",
       "vision": "画像",
       "audio": "音声",
+      "video": "動画",
       "outputs_label": "出力モダリティ",
       "output_text": "テキスト",
       "output_speech": "音声",
@@ -658,6 +666,7 @@
       "text_always": "テキスト(常時)",
       "vision": "画像",
       "audio": "音声",
+      "video": "動画",
       "outputs_label": "出力モダリティ",
       "output_text": "テキスト",
       "output_speech": "音声",
@@ -1111,10 +1120,6 @@
       "label": "ダッシュボード待受アドレス",
       "help": "ダッシュボードとAPIがバインドするhost:portです。変更時には実際にバインドを試すチェックが行われます(変更がない場合はスキップされます。デーモンがすでにそのアドレスにバインド済みのためです)。"
     },
-    "danger.mcp_listen": {
-      "label": "MCP待受アドレス",
-      "help": "MCPサーバーがバインドするhost:portです。"
-    },
     "danger.models_dir": {
       "label": "モデルディレクトリ",
       "help": "GGUFモデルの重みファイルを格納するディレクトリです。"
@@ -1366,7 +1371,7 @@
     },
     "smith.brain_chain": {
       "label": "smithの頭脳フォールバックチェーン",
-      "help": "smithが頭脳へエスカレーションする必要がある際に順に試すローカルコンフィグの並び順です — 読み込み済みでアイドル状態のメンバーは読み込み待ちなしで応答し、それ以外の場合はsmith.modelに向かってチェーンを下っていきます。"
+      "help": "smithの頭脳として使うローカルコンフィグを優先順に並べます。先頭のコンフィグを使い、空きメモリがあれば読み込みます。空きがなければ次のコンフィグに切り替えます。末尾のコンフィグは通常のスケジューラの規則で読み込みます。"
     },
     "smith.build_refresh_watchlist": {
       "label": "build-refresh監視リスト",
@@ -1391,10 +1396,6 @@
     "smith.thresholds.build_refresh_behind_n": {
       "label": "Build-refresh乖離しきい値",
       "help": "smithが再ビルドを提案するまでに、追跡対象のビルドがアップストリームより何コミット遅れている必要があるかです。しきい値未満の乖離でも情報として検出結果には表示されますが、再ビルドは提案されません。"
-    },
-    "smith.thresholds.compressor_failopen_warn_pct": {
-      "label": "コンプレッサーfail-open警告率",
-      "help": "fail-open発生率のしきい値(%)です — 直近1時間の発生率がこの値を超えると、smithはコンプレッサーのfail-open予算引き上げを提案します。"
     },
     "smith.thresholds.device_lost_window_minutes": {
       "label": "デバイスロスト検出ウィンドウ",

@@ -387,6 +387,7 @@ export function ConfigForm({
   );
   const [overrideVision, setOverrideVision] = useState(existing?.modalities?.includes("vision") ?? false);
   const [overrideAudio, setOverrideAudio] = useState(existing?.modalities?.includes("audio") ?? false);
+  const [overrideVideo, setOverrideVideo] = useState(existing?.modalities?.includes("video") ?? false);
   // ADR-0021: the OUTPUT override mirrors the input one — undefined from the
   // server = derive; an array = override. Unlike input, "text" is a real toggle
   // here (a decision model produces no text).
@@ -421,7 +422,8 @@ export function ConfigForm({
   const modelModalities = model?.modalities ?? [];
   const derivedModalities = noProjector
     ? ["text"]
-    : ["text", ...modelModalities.filter((m) => m !== "text")];
+    : // "video" is not inherited by a projector engine.
+      ["text", ...modelModalities.filter((m) => m !== "text" && !(requiresMmproj && m === "video"))];
   // Client-side mirror of store.ResolveOutputModalities' derive branch: the
   // model's outputs, minus "audio" when the engine needs a projector and none
   // is linked (never empty).
@@ -453,7 +455,7 @@ export function ConfigForm({
       logo_dark: existing?.logo_dark ?? "",
       modalities:
         modalitiesMode === "override"
-          ? ["text", ...(overrideVision ? ["vision"] : []), ...(overrideAudio ? ["audio"] : [])]
+          ? ["text", ...(overrideVision ? ["vision"] : []), ...(overrideAudio ? ["audio"] : []), ...(overrideVideo ? ["video"] : [])]
           : undefined,
       // Derive mode OMITS the key (undefined drops out of JSON), which on this
       // full-replace PUT puts the config back in derive mode — never a stale override.
@@ -541,12 +543,16 @@ export function ConfigForm({
             <>
               <span className="chip cat-dim60">{t("catalog.config_form.text_always")}</span>
               <label className="cat-inline-row">
-                <input type="checkbox" checked={overrideVision} onChange={(e) => setOverrideVision(e.target.checked)} />
+                <input type="checkbox" checked={overrideVision} onChange={(e) => { setOverrideVision(e.target.checked); if (!e.target.checked) setOverrideVideo(false); }} />
                 {t("catalog.config_form.vision")}
               </label>
               <label className="cat-inline-row">
                 <input type="checkbox" checked={overrideAudio} onChange={(e) => setOverrideAudio(e.target.checked)} />
                 {t("catalog.config_form.audio")}
+              </label>
+              <label className="cat-inline-row">
+                <input type="checkbox" checked={overrideVideo} onChange={(e) => { setOverrideVideo(e.target.checked); if (e.target.checked) setOverrideVision(true); }} />
+                {t("catalog.config_form.video")}
               </label>
             </>
           )}
@@ -770,7 +776,7 @@ function OfferingsSection({ canAdmin }: { canAdmin: boolean }) {
           isError={!!error}
         />
       ) : (
-        <>
+        <div className="cat-table">
           <div className="qrow cat-mini-eyebrow">
             <span className="cat-w140">{t("catalog.offerings.col_provider")}</span>
             <span className="cat-w180">{t("catalog.offerings.col_wire_model")}</span>
@@ -849,7 +855,7 @@ function OfferingsSection({ canAdmin }: { canAdmin: boolean }) {
               + New offering
             </button>
           )}
-        </>
+        </div>
       )}
     </>
   );
@@ -1313,7 +1319,7 @@ function ModelsSection({ canAdmin }: { canAdmin: boolean }) {
           onIconClear={handleIconClear}
         />
       ) : (
-        <>
+        <div className="cat-table">
           <div className="qrow cat-mini-eyebrow">
             <span className="cat-w180">{t("catalog.models.col_model")}</span>
             <span className="cat-w120">{t("catalog.models.col_family")}</span>
@@ -1377,7 +1383,7 @@ function ModelsSection({ canAdmin }: { canAdmin: boolean }) {
               {t("catalog.models.new_button")}
             </button>
           )}
-        </>
+        </div>
       )}
       {removing !== null && <RemovalDialog kind="model" id={removing} onClose={() => setRemoving(null)} />}
     </>
@@ -1419,10 +1425,11 @@ function ModelForm({
   const [hfRepo, setHfRepo] = useState(existing?.hf_repo ?? "");
   const [keyFeaturesText, setKeyFeaturesText] = useState(existing ? existing.key_features.join("\n") : "");
   // Sprint J1: "text" is always implicit (every config can do plain text) —
-  // only vision/audio are operator-toggled. See registry.resolveModalities
+  // only vision/audio/video are operator-toggled. See registry.resolveModalities
   // for how a config's own modalities narrow this default.
 	const [hasVision, setHasVision] = useState(existing?.modalities.includes("vision") ?? false);
 	const [hasAudio, setHasAudio] = useState(existing?.modalities.includes("audio") ?? false);
+	const [hasVideo, setHasVideo] = useState(existing?.modalities.includes("video") ?? false);
 	// ADR-0021: outputs. "text" is a real toggle (decision-only models produce no text);
 	// "audio" means the model speaks. Empty is not allowed — the server treats it as ["text"].
 	const [outText, setOutText] = useState(existing ? existing.output_modalities.includes("text") : true);
@@ -1444,7 +1451,7 @@ function ModelForm({
         license_url: licenseUrl,
         hf_repo: hfRepo,
         key_features: keyFeaturesText.split("\n").map((s) => s.trim()).filter((s) => s.length > 0),
-			modalities: ["text", ...(hasVision ? ["vision"] : []), ...(hasAudio ? ["audio"] : [])],
+			modalities: ["text", ...(hasVision ? ["vision"] : []), ...(hasAudio ? ["audio"] : []), ...(hasVideo ? ["video"] : [])],
 			output_modalities: [...(outText ? ["text"] : []), ...(outSpeech ? ["audio"] : []), ...(outDecisions ? ["decisions"] : [])],
 			visibility,
         // Carried through unchanged — UpdateModel is full-replace, and icon
@@ -1499,12 +1506,16 @@ function ModelForm({
 		<div style={{ display: "flex", gap: 14, alignItems: "center" }}>
 			<span className="chip cat-dim60">{t("catalog.model_form.text_always")}</span>
 			<label className="cat-inline-row">
-				<input type="checkbox" checked={hasVision} onChange={(e) => setHasVision(e.target.checked)} />
+				<input type="checkbox" checked={hasVision} onChange={(e) => { setHasVision(e.target.checked); if (!e.target.checked) setHasVideo(false); }} />
 				{t("catalog.model_form.vision")}
 			</label>
 			<label className="cat-inline-row">
 				<input type="checkbox" checked={hasAudio} onChange={(e) => setHasAudio(e.target.checked)} />
 				{t("catalog.model_form.audio")}
+			</label>
+			<label className="cat-inline-row">
+				<input type="checkbox" checked={hasVideo} onChange={(e) => { setHasVideo(e.target.checked); if (e.target.checked) setHasVision(true); }} />
+				{t("catalog.model_form.video")}
 			</label>
 		</div>
 	</div>
@@ -1769,7 +1780,7 @@ function NotesSection({ canAdmin }: { canAdmin: boolean }) {
       )}
 
       {!creating && (
-        <>
+        <div className="cat-table">
           <div className="qrow cat-mini-eyebrow">
             <span className="cat-w100">{t("catalog.notes.col_subject")}</span>
             <span className="cat-w100">{t("catalog.notes.col_author")}</span>
@@ -1800,7 +1811,7 @@ function NotesSection({ canAdmin }: { canAdmin: boolean }) {
           {canAdmin && (
             <button className="btn cat-mt3" onClick={() => { setCreating(true); clearError(); }}>{t("catalog.notes.add_button")}</button>
           )}
-        </>
+        </div>
       )}
     </>
   );
@@ -1859,7 +1870,7 @@ function ServicesSection({ canAdmin }: { canAdmin: boolean }) {
           isError={!!error}
         />
       ) : (
-        <>
+        <div className="cat-table">
           <div className="qrow cat-mini-eyebrow">
             <span className="cat-w120">{t("catalog.services.col_name")}</span>
             <span className="cat-w120">{t("catalog.services.col_label")}</span>
@@ -1894,7 +1905,7 @@ function ServicesSection({ canAdmin }: { canAdmin: boolean }) {
               {t("catalog.services.new_button")}
             </button>
           )}
-        </>
+        </div>
       )}
     </>
   );

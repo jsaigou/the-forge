@@ -105,6 +105,7 @@
   "duplex_engine_off": "The engine {{engine}} is turned off ({{reason}}), so a conversation cannot start. Turn it on in the Engines tab.",
   "duplex_lease_limit": "Too many conversations are being set up at once. Try again in a moment.",
   "duplex_lease_gone": "This conversation lost its engine: it was stopped or restarted. Start a new conversation.",
+  "duplex_load_blocked": "The engine {{engine}} cannot be loaded right now: {{reason}}.",
   "invalid_url": "This must be a full web address starting with http:// or https://.",
   "too_many_items": "There are too many entries.",
   "too_many_attempts": "Too many failed attempts. Wait a few minutes and try again.",

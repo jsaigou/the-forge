@@ -19,8 +19,8 @@ import (
 	"github.com/jsaigou/the-forge/internal/memledger"
 )
 
-// Scheduler is consumed by httpapi (track C), the a0 router (track D), and
-// mcp (Phase 7).
+// Scheduler is consumed by httpapi (track C), the a0 router (track D). (An
+// MCP server was a third consumer until it was removed on 2026-12-03.)
 type Scheduler interface {
 	// EnsureLoaded returns immediately if model is already loaded,
 	// otherwise places/queues a load. requested_by identity drives

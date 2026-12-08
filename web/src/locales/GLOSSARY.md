@@ -23,13 +23,15 @@ both for the same English term across catalogs.
 | context (window) | | コンテキスト | | |
 | prefill | | プリフィル | | |
 | decode | | デコード | | |
+| video (input) | | 動画 | 動画 | Input modality: the model takes video clips. 画像 stays the word for still-image (vision) input. |
+| chat template / probe | | チャットテンプレート / プローブ | チャットテンプレート / プローブ | The capability probe is what a loaded model reports about its chat template; "Force on/off" is 強制オン/強制オフ. |
 | output modality | | モダリティ | 出力モダリティ | ADR-0021: what a model can *produce* (text / speech / decisions), the counterpart of the input modalities (vision, audio) the catalog already had. Label the section 出力モダリティ and the detail row 出力. |
 | speech (output) | | | 音声 | The `audio` output value: the model speaks. Same word as the *input* audio toggle (音声), disambiguated by the surrounding 出力モダリティ label. |
 | decisions (output) | | | 判定 | The `decisions` output value: a native decision model (d1) answering typed questions (choice / score / yes-no) with probabilities and no generated text, served on `/v1/systemone`. Not 決定 (reads as "determination/resolution"). |
 | tier (capability tier) | | ティア | 階層 | ティア for the named catalog concept ("capability tier" = 能力ティア); 階層 only in generic prose about hierarchy. |
 | step-up (auth) | | ステップアップ | | As in "ステップアップ認証". |
 | load / unload (a model) | | | 読み込み / 解放 | |
-| dismiss (a notice) | | | 閉じる | Same word the catalogs already use for "close" (common.json); a dismiss button clears a remembered failure, it does not delete anything. |
+| dismiss (a notice) | | | 閉じる | Same word the catalogs already use for "close" (common.json); a dismiss button clears a remembered failure, it does not delete anything. Exception: in the notifications panel (`notifications.json`) the dismiss button reads この通知を閉じる, because that panel also has a Close button that reads 閉じる and two identical labels would hide that one removes a notification and the other only shuts the panel. |
 | slot busy | | | スロットが使用中 | |
 | offering | | | 提供モデル / オファリング | オファリング only in Settings → Catalog where "Offering" is a named object; 提供モデル in plain prose. |
 | Model catalog | | | モデルカタログ | The Settings section (design feedback 2026-11-27; was "Catalog" / カタログ). |
@@ -140,3 +142,5 @@ both for the same English term across catalogs.
 | reserved (memory region) | | | 予約 | Host RAM set aside up front (OS, always-on engines, growth margin) so a model load can never take it. Shown hatched grey on the meter. |
 | held back (memory) | | | 確保外 | Free in the model budget but not claimable now because a tighter bound (the host floor or the GTT ceiling) is lower. The bound is named. |
 | recommended (config) | | | 推奨 | A chip on a config card: the config runs on the Radiance runtime and the operator has verified it. Derived from runtime and status; it is information, not a ranking or a speed claim. |
+| notification | | | 通知 | A persisted, deduplicated alert the daemon raised (hang, GTT, unit crash, a blocked engine load). Shown in the header bell and its panel; not the same as a Smith finding. |
+| acknowledge (a notification) | | | 確認済みにする | Marks it as seen so it no longer counts on the bell. It stays listed; it does not clear or fix anything. |

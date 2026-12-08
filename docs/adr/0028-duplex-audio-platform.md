@@ -1,5 +1,7 @@
 # The duplex audio platform: Forge owns the clock, engines are passive step servers
 
+**Status update (2026-12-01):** deployed. `forge-duplex` is an enabled unit on ForgeHost (port 8086) and Haru 4B runs as the on-demand pool engine `haru-4b` on build 27. The status line below is the original; its "not built" and "nothing is deployed" statements are out of date.
+
 Status: **accepted for the platform and the Radiance engine seam (2026-11-18); the Haru model plugin is planned, not built; nothing is
 deployed.** Details and live status: `docs/duplex/` (plan, protocol, decisions D1-D10, status, `engine-contract.md`,
 `radiance-plan.md`, `haru-plugin-plan.md`).

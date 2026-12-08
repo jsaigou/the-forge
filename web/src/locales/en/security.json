@@ -48,7 +48,7 @@
   },
   "api_keys": {
     "title": "API keys",
-    "hint": "Bearer keys for machine consumers (a0 router, MCP, dashboard API). The token is shown <b>once</b> on creation and never again — copy it immediately.",
+    "hint": "Bearer keys for machine consumers (a0 router, dashboard API). The token is shown <b>once</b> on creation and never again — copy it immediately.",
     "new_key_label": "New key (shown once):",
     "loading": "Loading keys…",
     "none": "No keys configured.",

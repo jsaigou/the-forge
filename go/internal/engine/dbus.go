@@ -158,6 +158,9 @@ func unitStateFromProps(props map[string]interface{}) collector.UnitState {
 	if v, ok := props["SubState"].(string); ok {
 		st.SubState = v
 	}
+	if v, ok := props["LoadState"].(string); ok {
+		st.LoadState = v
+	}
 	// StateChangeTimestamp is µs since epoch.
 	if v, ok := props["StateChangeTimestamp"].(uint64); ok && v > 0 {
 		st.Since = time.UnixMicro(int64(v))

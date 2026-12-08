@@ -168,7 +168,7 @@ func (s *Server) preflightSystem(ctx context.Context, cand systemSettingsRespons
 
 	// Listen addresses: skip the bind probe for anything unchanged — the
 	// daemon is already bound to it, so probing would fail every save that
-	// doesn't touch listen/router_listen/mcp_listen. A changed address gets
+	// doesn't touch listen/router_listen. A changed address gets
 	// a real net.Listen+Close probe, explicitly caveated as "checked now,
 	// not guaranteed at restart" (a port free now can be taken later).
 	//
@@ -208,9 +208,8 @@ func (s *Server) preflightSystem(ctx context.Context, cand systemSettingsRespons
 	}
 	checkAddr("listen", current.Listen, cand.Listen)
 	checkAddr("router_listen", current.RouterListen, cand.RouterListen)
-	checkAddr("mcp_listen", current.MCPListen, cand.MCPListen)
 
-	// Port collisions: every candidate aux port against the 3 listeners and
+	// Port collisions: every candidate aux port against the 2 listeners and
 	// every real slot port (config.Slots — never editable from this
 	// endpoint, but a real collision target). Structural key/range
 	// validation already happened in buildSystemCandidate; this is the
@@ -225,7 +224,6 @@ func (s *Server) preflightSystem(ctx context.Context, cand systemSettingsRespons
 	}
 	addUsed(cand.Listen, "listen")
 	addUsed(cand.RouterListen, "router_listen")
-	addUsed(cand.MCPListen, "mcp_listen")
 	if s.deps.Config != nil {
 		if cfg := s.deps.Config(); cfg != nil {
 			for name, slot := range cfg.Slots {

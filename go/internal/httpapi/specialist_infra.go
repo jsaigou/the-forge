@@ -2,9 +2,8 @@
 
 package httpapi
 
-// specialist_infra.go: the fixed infra rows (STT, Embedding, Aligner) follow the specialist pool once a pool member answers their function
-// (ADR-0022). Before this, those rows were tied to the old standalone units and ports, so stopping an old unit made a healthy service show as
-// down, and the row's start/stop buttons drove a unit nothing used any more.
+// specialist_infra.go: the fixed infra services (STT, Embedding, Aligner) are the pool members that answer their functions (ADR-0022). Their
+// rows and start/stop buttons exist only through the pool; the standalone units that ran them before are retired.
 
 import (
 	"context"
@@ -15,7 +14,7 @@ import (
 	"github.com/jsaigou/the-forge/internal/store"
 )
 
-// fixedInfraFunction maps a fixed infra service to the pool function that replaces it.
+// fixedInfraFunction maps a fixed infra service to the pool function that provides it.
 var fixedInfraFunction = map[string]string{
 	"stt":       store.FnTranscription,
 	"embedding": store.FnEmbeddings,
@@ -88,8 +87,8 @@ func poolInfraRow(name string, logo *string, b poolBacking) infraService {
 	return row
 }
 
-// poolFixedInfraOp runs a start or stop of a fixed service through the pool when the pool answers its function. handled=false means the
-// service is not pool-backed and the caller drives the old unit as before.
+// poolFixedInfraOp runs a start or stop of a fixed service through the pool when the pool answers its function. handled=false means no
+// default member answers it, and the caller refuses the request.
 func (s *Server) poolFixedInfraOp(w http.ResponseWriter, r *http.Request, name string, start bool) (handled bool) {
 	fn, ok := fixedInfraFunction[name]
 	if !ok {

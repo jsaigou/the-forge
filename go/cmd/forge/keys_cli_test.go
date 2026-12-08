@@ -179,6 +179,38 @@ func TestKeysRevoke_MarksRevoked(t *testing.T) {
 	}
 }
 
+// The MCP server was removed on 2026-12-03, but two of its keys are still live (unrevoked, no expiry) on ForgeHost. The operator must be able to
+// list and revoke them: the kind stays recognised by `forge keys` for exactly that.
+func TestKeysRevoke_StillRevokesALegacyMCPKey(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "state.db")
+	seedKeys(t, dbPath, store.APIKey{KeyID: "51f209109ff2", Kind: "mcp", Name: "sprint3-smoketest",
+		SecretHash: "x", CreatedAt: time.Date(2026, 8, 19, 10, 0, 0, 0, time.UTC)})
+
+	row := func() string {
+		out := captureStdout(t, func() {
+			if err := runKeysList([]string{"-db", dbPath, "-kind", "mcp"}); err != nil {
+				t.Fatalf("keys list -kind mcp: %v", err)
+			}
+		})
+		for _, line := range strings.Split(out, "\n") {
+			if strings.Contains(line, "51f209109ff2") {
+				return line
+			}
+		}
+		t.Fatalf("the legacy mcp key must be listed:\n%s", out)
+		return ""
+	}
+	if !strings.Contains(row(), "active") {
+		t.Fatalf("before revoking, the key should show active: %q", row())
+	}
+	if err := runKeysRevoke([]string{"-db", dbPath, "-keyid", "51f209109ff2"}); err != nil {
+		t.Fatalf("revoking a legacy mcp key: %v", err)
+	}
+	if strings.Contains(row(), "active") {
+		t.Errorf("after revoking, the key must no longer show active: %q", row())
+	}
+}
+
 func TestKeysRevoke_RequiresKeyID(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "state.db")
 	seedKeys(t, dbPath, threeKeys()...)

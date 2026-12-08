@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# install.sh — The Forge v0.6 install / upgrade script
+# install.sh — The Forge v0.8 install / upgrade script
 # Run as root: sudo ./install.sh [options]
 #
 # Usage:
@@ -15,6 +15,12 @@
 #   sudo ./install.sh --skip-models          # skip model download prompts
 #   sudo ./install.sh --no-radiance          # do not build the Radiance engine (default: built where the hardware profile matches)
 #   sudo ./install.sh --radiance             # build the Radiance engine even where the hardware is not recognised
+#   sudo ./install.sh --embeddings           # also install the embeddings engine (asked on an interactive public run; --yes never takes it)
+#   sudo ./install.sh --stt                  # also install the speech-to-text engine (Qwen3-ASR on the processor; asked the same way)
+#   sudo ./install.sh --haru                 # also install Haru 4B speech-to-speech: engine build, 9.8 GiB container, catalog entry, forge-duplex
+#                                            # (asks by default; --yes never installs it, --no-haru skips it)
+#   sudo ./install.sh --comfyui              # also install ComfyUI (image/video generation; the latest release with its own ROCm PyTorch, never enabled or started: you start it)
+#                                            # (asked on an interactive public run; --yes never takes it, --no-comfyui skips it)
 #   sudo ./install.sh --help-hermes          # print Hermes agent connection guide
 #
 # Targets:
@@ -41,7 +47,7 @@ step() { echo -e "\n${BOLD}${C}[${STEP}/${TOTAL_STEPS}]${NC} ${BOLD}$*${NC}"; ((
 info() { echo -e "    ${DIM}$*${NC}"; }
 
 STEP=1
-TOTAL_STEPS=16
+TOTAL_STEPS=17
 WARNINGS=()
 ERRORS=()
 
@@ -53,6 +59,10 @@ UPGRADE=0
 DRY_RUN=0
 SKIP_MODELS=0
 RADIANCE_MODE=auto   # auto: build the Radiance engine only on hardware the KGC matcher recognises
+HARU_MODE=ask        # ask: one question on an interactive run; on/off from --haru/--no-haru
+EMBEDDINGS_MODE=ask  # ask: one question on an interactive public run; on/off from --embeddings/--no-embeddings
+STT_MODE=ask         # ask: one question on an interactive public run; on/off from --stt/--no-stt
+COMFYUI_MODE=ask     # ask: one question on an interactive public run; on/off from --comfyui/--no-comfyui
 SERVICE_USER=""
 SPEECH_CHOICE=""
 VOICE_STUDIO_MODE=auto
@@ -77,7 +87,7 @@ Recommended: the a0 router (OpenAI-compatible, port 8085)
   a0 picks a live slot for you, tracks usage/cost, applies the compressor,
   and audit-logs the request — direct slot access below does none of that.
   Mint a bearer key first:
-    /opt/forge/forge mint-key -db /var/lib/forge/forge.db -kind mcp -name <agent>
+    /opt/forge/forge mint-key -db /var/lib/forge/forge.db -kind router -name <agent>
   (token prints once — store it immediately). Requests from a tailnet
   address skip the bearer check; anything else needs
   "Authorization: Bearer sk-router-...".
@@ -104,7 +114,10 @@ HERMES
 }
 
 usage() {
-    sed -n '2,27p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    # The header comment, up to the first line that is neither a comment nor blank (a hard-coded line range cut it mid-sentence every time a line was added, and
+    # stopping at the first blank line would do the same the day someone adds one between the Usage list and the Targets list). Blank lines inside the header
+    # are printed; the blank line before the first real line of the script is not.
+    awk 'NR > 1 { if ($0 ~ /^#/) { for (; blanks > 0; blanks--) print ""; sub(/^# ?/, ""); print; next } if ($0 ~ /^[[:space:]]*$/) { blanks++; next } exit }' "${BASH_SOURCE[0]}"
     exit 2
 }
 
@@ -125,6 +138,14 @@ while [[ $# -gt 0 ]]; do
         --no-voice-studio) VOICE_STUDIO_MODE=off ;;
         --no-llama)        LLAMA_MODE=off ;;
         --no-radiance)     RADIANCE_MODE=off ;;
+        --embeddings)      EMBEDDINGS_MODE=on ;;
+        --no-embeddings)   EMBEDDINGS_MODE=off ;;
+        --stt)             STT_MODE=on ;;
+        --no-stt)          STT_MODE=off ;;
+        --comfyui)         COMFYUI_MODE=on ;;
+        --no-comfyui)      COMFYUI_MODE=off ;;
+        --haru)            HARU_MODE=on ;;
+        --no-haru)         HARU_MODE=off ;;
         --help|-h)         usage ;;
         --help-hermes)     print_hermes_guide ;;
         --yes)             YES=1 ;;
@@ -140,7 +161,7 @@ case "$TARGET" in
     *) fail "Invalid --target '${TARGET}' (expected dev|public)"; exit 1 ;;
 esac
 
-[[ "$TARGET" == "public" ]] && TOTAL_STEPS=18   # extra pre-flight and llama.cpp steps
+[[ "$TARGET" == "public" ]] && TOTAL_STEPS=19   # extra pre-flight and llama.cpp steps
 
 if [[ "$TARGET" == "public" ]]; then
     SERVICE_USER="${SERVICE_USER:-forge}"
@@ -183,8 +204,16 @@ source "${SCRIPT_DIR}/installer/host.sh"
 source "${SCRIPT_DIR}/installer/speech.sh"
 # shellcheck source=installer/voice-studio.sh
 source "${SCRIPT_DIR}/installer/voice-studio.sh"
+# shellcheck source=installer/duplex.sh
+source "${SCRIPT_DIR}/installer/duplex.sh"
 # shellcheck source=installer/llama.sh
 source "${SCRIPT_DIR}/installer/llama.sh"
+# shellcheck source=installer/embeddings.sh
+source "${SCRIPT_DIR}/installer/embeddings.sh"
+# shellcheck source=installer/stt.sh
+source "${SCRIPT_DIR}/installer/stt.sh"
+# shellcheck source=installer/comfyui.sh
+source "${SCRIPT_DIR}/installer/comfyui.sh"
 speech_parse "${SPEECH_CHOICE}" || exit 1
 export RADIANCE_OWNER="${RADIANCE_OWNER:-${SERVICE_USER}:}"
 
@@ -204,7 +233,7 @@ fi
 export FORGE_DATA_DIR="${FORGE_DATA_DIR:-$(dirname "${MODELS_DIR}")}"
 
 echo -e "\n${BOLD}${C}╔══════════════════════════════════════════════╗${NC}"
-echo -e "${BOLD}${C}║  The Forge v0.6 — Installation Script        ║${NC}"
+echo -e "${BOLD}${C}║  The Forge v0.8 — Installation Script        ║${NC}"
 echo -e "${BOLD}${C}║  target: ${TARGET^^}${NC}"
 echo -e "${BOLD}${C}╚══════════════════════════════════════════════╝${NC}\n"
 [[ $DRY_RUN -eq 1 ]] && echo -e "${Y}DRY RUN — no changes will be made${NC}\n"
@@ -617,7 +646,7 @@ verify_packages() {
     # chain left in this repo since the 2026-07-28 TOML-decommission cutover
     # — the v0.6 daemon is a single self-contained Go binary — so this step
     # is a permanent no-op on every target now, not just "public".
-    step "Package verification (none required — v0.6 is a single Go binary)"
+    step "Package verification (none required — the Forge is a single Go binary)"
 }
 
 # ── Step 10: Install Python environment ───────────────────────────────────────
@@ -632,7 +661,7 @@ setup_python_env() {
     # gevent, tomlkit, etc — whenever uv.lock was absent, which is always
     # true today; that branch is deleted, not patched, since nothing in this
     # repo can use its output anymore.)
-    step "Python environment (none required — v0.6 is a single Go binary)"
+    step "Python environment (none required — the Forge is a single Go binary)"
 }
 
 # ── Step 11: System directories + user ────────────────────────────────────────
@@ -678,7 +707,7 @@ create_dirs() {
 }
 
 # ── Step 12: Build & deploy the forge binary ──────────────────────────────────
-# v0.6 is a single Go binary serving the dashboard, a0 router, and MCP — the
+# The daemon is a single Go binary serving the dashboard and a0 router — the
 # React PWA is embedded into it via go:embed (go/internal/httpapi/pwa.go),
 # not read from disk. This step used to sync forge/templates + forge/static
 # instead of ever building/installing the actual binary: those directories
@@ -694,11 +723,14 @@ deploy_app_files() {
 
     if [[ $DRY_RUN -eq 1 ]]; then
         info "[dry-run] Would build the web app and ${GO_SRC}/cmd/{forge,forge-tts} (or use prebuilt binaries) and deploy them"
+        if [[ "$TARGET" == "public" ]] && duplex_wanted; then
+            info "[dry-run] would build forge-duplex and deploy it to ${ENGINE_ROOT}/forge-duplex"
+        fi
         vs_prepare
         return
     fi
 
-    local builder out forge_bin tts_bin=""
+    local builder out forge_bin tts_bin="" duplex_bin=""
     builder="$(builder_user)"
     VERSION="$(run_as "$builder" git -C "${SCRIPT_DIR}" describe --tags --always --dirty 2>/dev/null || echo dev)"
 
@@ -717,9 +749,21 @@ deploy_app_files() {
             || { fail "forge did not build"; exit 1; }
         ( cd "${GO_SRC}" && run_as "$builder" env CGO_ENABLED=0 go build -o "$out/forge-tts" ./cmd/forge-tts ) || skip "the speech service" "forge-tts did not build"
         forge_bin="$out/forge"; tts_bin="$out/forge-tts"
+        # The duplex transport is built only when Haru is being installed on this host.
+        if [[ "$TARGET" == "public" ]] && duplex_wanted; then
+            info "Building forge-duplex ..."
+            if ( cd "${GO_SRC}" && run_as "$builder" env CGO_ENABLED=0 go build -o "$out/forge-duplex" ./cmd/forge-duplex ); then
+                duplex_bin="$out/forge-duplex"
+            else
+                skip "the duplex service" "forge-duplex did not build"
+            fi
+        fi
     else
         info "go/ module not present — using the pre-built binaries in ${SCRIPT_DIR}"
         forge_bin="${SCRIPT_DIR}/forge"; tts_bin="${SCRIPT_DIR}/forge-tts"
+        if [[ "$TARGET" == "public" ]] && duplex_wanted; then
+            duplex_bin="${SCRIPT_DIR}/forge-duplex"
+        fi
     fi
 
     # Atomic: copy, make executable, label for SELinux, then rename over the old one. A file left 0644 or unlabelled crash-loops with 203/EXEC, and
@@ -732,6 +776,13 @@ deploy_app_files() {
             ok "forge-tts deployed to ${ENGINE_ROOT}/forge-tts"
         else
             skip "the speech service" "could not install ${ENGINE_ROOT}/forge-tts"
+        fi
+    fi
+    if [[ "$TARGET" == "public" && -f "$duplex_bin" ]]; then
+        if install_program "$duplex_bin" "${ENGINE_ROOT}/forge-duplex" "${SERVICE_USER}"; then
+            ok "forge-duplex deployed to ${ENGINE_ROOT}/forge-duplex"
+        else
+            skip "the duplex service" "could not install ${ENGINE_ROOT}/forge-duplex"
         fi
     fi
     [[ -n "${out:-}" ]] && rm -rf "$out"
@@ -747,7 +798,7 @@ apply_config() {
     step "Configuration"
 
     if [[ "$TARGET" != "public" ]]; then
-        info "v0.6 store-backed config — the reference host is set up already"
+        info "store-backed config — the reference host is set up already"
         return 0
     fi
     # No migration creates the model slots or says where models live; without them nothing can be downloaded or loaded.
@@ -778,16 +829,13 @@ install_systemd_units() {
     # gunicorn+V4 Flask app deleted from the repo in the 2026-07-28
     # TOML-decommission cutover — installing and enabling it, as this
     # script used to, would crash-loop on first boot. forge-daemon.service
-    # is the real v0.6 binary (dashboard + a0 router + MCP, one process).
+    # is the real binary (dashboard + a0 router, one process).
     UNITS=(
         forge-daemon.service
         forge-a1.service
         forge-a2.service
         forge-a3.service
         forge-a4.service
-        forge-aligner.service
-        forge-embedding.service
-        forge-stt.service
         forge-tts.service
         forge-tts-backup.service
         forge-tts-backup.timer
@@ -797,8 +845,17 @@ install_systemd_units() {
     # Enabled (WantedBy=multi-user.target, starts on boot): the daemon, and the infra services whose programs are there. a1-a4 and the pool slots
     # are started by the daemon when needed; forge-compress@ is a template. On the public target forge-tts is enabled by the speech step.
     ENABLE_UNITS=(forge-daemon.service)
-    OPTIONAL_UNITS=(forge-aligner.service forge-embedding.service forge-stt.service)
+    # Speech-to-text, embeddings and forced alignment are specialist-pool functions (ADR-0022): they run in forge-pool@ slots, so no
+    # standalone unit is installed for them. (systemd/forge-aligner.service is still in the repo; nothing installs it, and its port
+    # 8086 is forge-duplex's.)
+    OPTIONAL_UNITS=()
     [[ "$TARGET" == "dev" ]] && OPTIONAL_UNITS+=(forge-tts.service)
+    # Haru 4B's transport: a public-target install only. The unit is installed here but ENABLED only by
+    # duplex_setup, after its guards (catalog entry, free port, env file): enabling it here would let a
+    # boot start a service whose engine is not registered, or that cannot bind 8086.
+    if [[ "$TARGET" == "public" ]] && duplex_wanted; then
+        UNITS+=(forge-duplex.service)
+    fi
 
     local unit_dir="${FORGE_UNIT_DIR:-/etc/systemd/system}"
     [[ $DRY_RUN -eq 0 ]] && mkdir -p "$unit_dir"
@@ -823,12 +880,20 @@ install_systemd_units() {
         cp "${SYSTEMD_SRC}"/forge-pool@.service.d/*.conf "${unit_dir}/forge-pool@.service.d/" || skip "the pool slot drop-in" "copy failed"
         local launcher_dir="${FORGE_LAUNCHER_DIR:-/usr/local/lib/forge}"
         mkdir -p "$launcher_dir"
-        if install -m 0755 "${SYSTEMD_SRC}/start-pool.sh" "$launcher_dir/start-pool.sh"; then
+        # The launcher is told this host's models folder: the one the daemon has stored, which a re-run does not overwrite.
+        local models="${MODELS_DIR}" stored rendered
+        stored="$(run_as "${SERVICE_USER}" "${FORGE_BIN:-/opt/forge/forge}" config get -db /var/lib/forge/forge.db infra.paths 2>/dev/null |
+            sed -n 's/.*"models_dir"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)" || stored=""
+        [[ -n "$stored" ]] && models="$stored"
+        rendered="$(mktemp)"
+        if render_pool_launcher "${SYSTEMD_SRC}/start-pool.sh" "$rendered" "$models" &&
+            install -m 0755 "$rendered" "$launcher_dir/start-pool.sh"; then
             label_bin "$launcher_dir/start-pool.sh"
             ok "Installed: start-pool.sh (the engine slots' launcher)"
         else
             skip "engine slots" "start-pool.sh could not be installed"
         fi
+        rm -f "$rendered"
         install_slot_launchers "${SCRIPT_DIR}/go/internal/smith/launchers" "$launcher_dir"
     fi
 
@@ -851,7 +916,7 @@ install_systemd_units() {
         for UNIT in "${ENABLE_UNITS[@]}"; do
             systemctl enable "${UNIT}" &>/dev/null || warn "Could not enable ${UNIT}"
         done
-        for UNIT in "${OPTIONAL_UNITS[@]}"; do
+        for UNIT in ${OPTIONAL_UNITS[@]+"${OPTIONAL_UNITS[@]}"}; do   # may be empty: bash 3.2 and set -u
             if [[ -f "${unit_dir}/${UNIT}" ]] && unit_program_present "${unit_dir}/${UNIT}"; then
                 systemctl enable "${UNIT}" &>/dev/null || warn "Could not enable ${UNIT}"
             else
@@ -896,7 +961,7 @@ run_kgc_match() {
 offer_provisioning() {
     command -v python3 &>/dev/null || { info "python3 is missing: model provisioning is skipped"; return 0; }
     echo -e "\n    ${BOLD}Model provisioning${NC}"
-    info "Mandatory assets (embedding, STT, TTS, aligner, default brain GGUF) are listed in"
+    info "Mandatory assets (TTS, aligner, default brain GGUF) are listed in"
     info "installer/assets.manifest.json and fetched by installer/provision.py."
     if [[ $DRY_RUN -eq 1 ]]; then
         info "[dry-run] Would offer: python3 installer/provision.py --mandatory --root $(dirname "${MODELS_DIR}")"
@@ -928,18 +993,21 @@ configure_tailscale_serve() {
     # Only the ports this script can state with certainty at install time:
     # ops/a0/a1-a4 are config.go's compiled-in defaults, tts is
     # forge-tts.service's own hardcoded FORGE_TTS_LISTEN (systemd/forge-
-    # tts.service). embedding/stt/aligner bind to whatever port the operator
-    # points infra.ports at post-install (Settings → Infrastructure) — this
-    # script cannot know that value yet, so they're deliberately left out.
-    # See docs/infrastructure.md for adding those once configured, and for
-    # the tailnet-policy step some tailnets require before --service=svc:x
-    # will actually bind.
+    # tts.service). Speech-to-text, embeddings and alignment have no port of their
+    # own: they are specialist-pool functions reached through a0. See
+    # docs/infrastructure.md for the tailnet-policy step some tailnets require
+    # before --service=svc:x will actually bind.
     # Parallel indexed arrays (not associative) — matches this script's
     # existing array style everywhere else and stays portable to bash 3.2
     # (macOS's shipped /bin/bash, used to develop/test this script, has no
     # declare -A at all).
     local NAMES=(ops a0 a1 a2 a3 a4 tts)
     local PORTS=(5000 8085 8080 8081 8087 8088 8082)
+    # The duplex transport, once it is running (Haru 4B, --haru).
+    if [[ ${DUPLEX_RUNNING:-0} -eq 1 ]]; then
+        NAMES+=(duplex)
+        PORTS+=("${DUPLEX_PORT}")
+    fi
 
     echo -e "\n    ${BOLD}Tailscale service exposure${NC}"
     info "Host is on tailnet (${TAILNET:-unknown}). This can expose Forge's core"
@@ -948,9 +1016,8 @@ configure_tailscale_serve() {
     for i in "${!NAMES[@]}"; do
         info "  sudo tailscale serve --bg --service=svc:${NAMES[$i]} --https=443 localhost:${PORTS[$i]}"
     done
-    info "embedding/stt/aligner aren't included — their real ports depend on your own"
-    info "STT/embedding/aligner setup. See docs/infrastructure.md for adding those once"
-    info "infra.ports is configured (Settings → Infrastructure)."
+    info "Speech-to-text, embeddings and alignment need no service of their own: they are"
+    info "specialist engines, reached through a0."
 
     if [[ $DRY_RUN -eq 1 ]]; then
         info "[dry-run] Would offer to configure the ${#NAMES[@]} services above"
@@ -1000,6 +1067,9 @@ finish_selinux_health_summary() {
         ok "SELinux labels applied"
     fi
 
+    embeddings_ask
+    stt_ask
+    comfyui_ask
     speech_ask
     speech_parse "${SPEECH_CHOICE}" || exit 1
 
@@ -1011,6 +1081,10 @@ finish_selinux_health_summary() {
             ok "forge-daemon.service running — /api/v1/health responded"
             rad_register_build
             [[ "$TARGET" == "public" ]] && llama_register_builds "${LLAMA_VULKAN_BIN}=vulkan" "${LLAMA_ROCM_BIN}=rocm"
+            duplex_register
+            duplex_setup
+            embeddings_setup
+            stt_setup
             speech_setup
             vs_start
         else
@@ -1019,15 +1093,27 @@ finish_selinux_health_summary() {
             info "Check: journalctl -u forge-daemon.service -n 50"
         fi
     elif [[ $HAVE_SYSTEMD -eq 0 ]]; then
+        embeddings_wanted && skip "embeddings" "systemd is not running; turn it on and run the installer again with --embeddings"
+        stt_wanted && skip "speech-to-text" "systemd is not running; turn it on and run the installer again with --stt"
         speech_wanted && skip "speech" "systemd is not running; turn it on and run the installer again with --speech=${SPEECH_CHOICE}"
+        if duplex_wanted; then
+            skip "the duplex service" "systemd is not running; turn it on and run the installer again with --haru"
+        fi
         vs_start
     fi
 
     if [[ $DRY_RUN -eq 1 ]]; then
         rad_register_build   # prints the command; a real run registered above
         [[ "$TARGET" == "public" ]] && llama_register_builds "${LLAMA_VULKAN_BIN}=vulkan" "${LLAMA_ROCM_BIN}=rocm"
+        duplex_register
+        duplex_setup
+        embeddings_setup
+        stt_setup
         speech_setup
     fi
+    # ComfyUI needs neither the daemon nor systemd to be installed: it is never started here. So it runs once, on a real run and a dry run alike, and a daemon
+    # that did not start does not make the operator's choice disappear from the summary.
+    comfyui_setup
     rad_offer_models
 
     configure_tailscale_serve
@@ -1095,8 +1181,8 @@ finish_selinux_health_summary() {
         else
             echo -e "  2. Open the dashboard: ${DIM}http://localhost:5000${NC} (first visit creates the admin account)"
         fi
-        echo -e "  3. Mint keys for agents/MCP consumers:"
-        echo -e "     ${DIM}/opt/forge/forge mint-key -db /var/lib/forge/forge.db -kind mcp -name <agent>${NC}"
+        echo -e "  3. Mint keys for agents (a0 router consumers):"
+        echo -e "     ${DIM}/opt/forge/forge mint-key -db /var/lib/forge/forge.db -kind router -name <agent>${NC}"
         echo -e "     (token prints once — store it immediately)"
         echo -e "  4. Ops console: ${DIM}forge tui${NC}  ·  fleet status: ${DIM}forge status${NC}"
         if [[ -f /etc/sysconfig/forge-kgc ]]; then
@@ -1106,6 +1192,14 @@ finish_selinux_health_summary() {
             echo -e "  Voice Studio: ${DIM}http://localhost:8090${NC} (no sign-in: keep it on this machine or your own network)"
         fi
         echo -e "  Speech: ${DIM}sudo -u ${SERVICE_USER} /opt/forge/forge speech status${NC}  ·  engines: ${DIM}... speech recipes${NC}"
+        if [[ ${COMFYUI_READY:-0} -eq 1 ]]; then
+            echo -e "  ComfyUI: ${DIM}installed in ${COMFYUI_DIR}, not running and not enabled; start it when needed: sudo systemctl start forge-comfyui (port 3001)${NC}"
+        fi
+        if [[ ${DUPLEX_RUNNING:-0} -eq 1 ]]; then
+            echo -e "  Speech-to-speech: ${DIM}forge-duplex on 127.0.0.1:${DUPLEX_PORT} — tenant haru, engine haru-4b (talk-studio is a separate container)${NC}"
+        elif duplex_wanted; then
+            echo -e "  Speech-to-speech: ${DIM}engine installed; the model and service steps are in the skipped list above${NC}"
+        fi
         if [[ -x "${LLAMA_VULKAN_BIN}" ]]; then
             echo -e "  Language models: add one on the Models page, then load it from the Console."
         else
@@ -1141,6 +1235,7 @@ main() {
     setup_python_env
     create_dirs
     rad_step                        # Radiance engine (pinned fork); never fails the install
+    rad_haru_step                   # Haru 4B engine + container (--haru, or asked); never fails the install
     llama_step                      # public: build llama-server when there is none; never fails the install
     deploy_app_files
     apply_config

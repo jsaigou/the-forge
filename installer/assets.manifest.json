@@ -20,25 +20,27 @@
     },
     {
       "id": "qwen3-embedding-0.6b",
-      "role": "mandatory",
+      "role": "optional",
       "hf_repo": "Qwen/Qwen3-Embedding-0.6B-GGUF",
       "gguf": true,
       "dest_rel_path": "models/Qwen3-Embedding-0.6B",
       "files": [
-        { "filename": "Qwen3-Embedding-0.6B-Q8_0.gguf", "sha256": null, "size_bytes": null }
+        { "filename": "Qwen3-Embedding-0.6B-Q8_0.gguf", "sha256": "06507c7b42688469c4e7298b0a1e16deff06caf291cf0a5b278c308249c3e439", "size_bytes": 639150592 }
       ],
-      "notes": "CPU-only always-on embedding server (forge-embedding.service, port 8083)."
+      "notes": "Embedding model for a specialist-pool engine (function embeddings, kind llama-server), installed by install.sh --embeddings under the engine root. Apache-2.0."
     },
     {
-      "id": "qwen3-asr-stt-0.6b",
-      "role": "mandatory",
-      "hf_repo": null,
+      "id": "qwen3-asr-0.6b",
+      "role": "optional",
+      "hf_repo": "ggml-org/Qwen3-ASR-0.6B-GGUF",
+      "revision": "b98bf4381df3b400b929dcaff0dc83b6dafe221b",
       "gguf": true,
-      "dest_rel_path": "models/qwen3-asr",
+      "dest_rel_path": "models/Qwen3-ASR-0.6B",
       "files": [
-        { "filename": "qwen3-asr-0.6b-q8_0.gguf", "sha256": "d81d497b25508449b4bb511b343aee663405d28132d8dccfd5f29a1cceef77d3", "size_bytes": 1354082720 }
+        { "filename": "Qwen3-ASR-0.6B-Q8_0.gguf", "sha256": "05c9e10cecb37f6fc0cac0e786195dba82f12c15021f0b8a09473dbf3b6f090d", "size_bytes": 804749536 },
+        { "filename": "mmproj-Qwen3-ASR-0.6B-Q8_0.gguf", "sha256": "3b5e371a03e7d14bc1b5a66f38ff3c5eec3a99b3f96deb72b3814da9adafb16d", "size_bytes": 214392544 }
       ],
-      "notes": "STT server model (forge-stt.service, swapped from Nemotron ASR 2026-09-06 — see progress.md). Not a direct HF download: clone https://github.com/predict-woo/qwen3-asr.cpp (verified at commit 6dcc586), download Qwen/Qwen3-ASR-0.6B from HF, then run that repo's scripts/convert_hf_to_gguf.py --type q8_0 to produce this file locally. sha256/size_bytes above are the exact bytes verified working in production on 2026-09-06 — a re-conversion at a later qwen3-asr.cpp/Qwen3-ASR-0.6B revision may not reproduce byte-for-byte; treat as a known-good reference rather than a strict pin. Two local fixes were needed against the conversion script as of that commit: it hardcodes a dev-machine gguf-py path check that throws PermissionError instead of failing closed on a non-root user (patch GGUF_PY_PATH to a nonexistent path so it falls through to the pip 'gguf' package), and 'gguf' itself is missing from scripts/requirements.txt (pip/uv install it separately)."
+      "notes": "Speech-to-text model and its audio encoder for a specialist-pool engine (function transcription, kind llama-server), installed by install.sh --stt under the engine root. The llama.cpp project's own conversion of Qwen/Qwen3-ASR-0.6B, pinned to a revision. Apache-2.0."
     },
     {
       "id": "qwen-tts",
@@ -128,6 +130,17 @@
       "notes": "Qwen3.8-Flash-Next as an 84 GiB Radiance container (Unsloth Dynamic v3.1 map, size policy), revision 2 of 2026-11-18. Needs about 94 GiB of host memory with a 3 x 131K context. Needs the Radiance engine fork (installed by install.sh as 'radiance-unofficial/...'); a .rad is not a GGUF and llama.cpp cannot load it. After the download, add a config for the file in Settings → Catalog (Add Model). Licence: see the repository's LICENSE (Qwen Community License 1.0 for the Qwen weights; Unsloth credited for the quantisation map)."
     },
     {
+      "id": "haru-4b-bf16-rad",
+      "role": "optional",
+      "hf_repo": "jsaigou/Haru-4B-bf16-radiance",
+      "gguf": false,
+      "dest_rel_path": "models/Haru-4B",
+      "files": [
+        { "filename": "haru-bf16.rad", "sha256": "1fcecab82259ba0f6fa2c229f35f56700d8fd3e6fcceaba102dae0879cc79123", "size_bytes": 10549928384 }
+      ],
+      "notes": "Haru-4B (higurashi-ai/Haru-4B, Apache-2.0) as a 9.8 GiB full-duplex speech-to-speech container for Radiance. It is NOT a GGUF and llama.cpp, vLLM, transformers and MLX cannot load it, and it is NOT the strix-halo-r2 build: it needs the separate Haru Radiance build (`install.sh --haru`, pinned to haru/main at 3eafc24 / 'Release HS-1b', the commit the container was built and tested at). A duplex engine, not a chat config: alias haru-4b, n_ctx 14500, extra_args --max-num-seqs 2 --num-speculative-tokens 0 --tp 1 --duplex-max-lanes 2 --duplex-max-ctx 14500 (plus the sampler this project uses: --duplex-temperature 0.55 --duplex-eop-bias 1), about 12.75 GiB resident. Launched with --kernels libhalo; needs amdgpu.cwsr_enable=1. `forge duplex register` creates those catalog rows and the On-demand duplex occupant, which is what install.sh --haru runs."
+    },
+    {
       "id": "comfyui",
       "role": "optional",
       "type": "service",
@@ -135,7 +148,7 @@
       "gguf": false,
       "dest_rel_path": null,
       "files": [],
-      "notes": "ComfyUI runs as a service (forge-comfyui.service), not a downloaded asset."
+      "notes": "ComfyUI runs as a service (forge-comfyui.service), not a downloaded asset. `install.sh --comfyui` (installer/comfyui.sh) installs it as an opt-in step that tracks upstream: the newest ComfyUI release (git ls-remote --tags on the upstream repository; FORGE_COMFYUI_REF names another tag or master) and the newest ROCm PyTorch wheels from AMD's per-GPU index for the architecture detected on the host. Nothing is pinned or mirrored. It also writes a launcher, an environment file and a generated unit. The unit has no [Install] section and is never enabled or started by the installer: ComfyUI holds a lot of memory, so it is started by hand when it is needed. The install is about 7 GB plus models."
     }
   ]
 }

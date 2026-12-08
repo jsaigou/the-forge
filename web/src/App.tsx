@@ -7,6 +7,7 @@ import { type Lang, setLang } from "./lib/i18n";
 import { useProfileProgress, useProfileRunTracker, useStatus } from "./lib/queries";
 import { useLiveEvents } from "./lib/sse";
 import { useSession } from "./lib/session";
+import { NotificationsBell } from "./components/NotificationsPanel";
 import { OnboardingTour } from "./onboarding/OnboardingTour";
 import { Backdrop } from "./components/Backdrop";
 import { flashMeEyes } from "./lib/eyes";
@@ -313,6 +314,7 @@ export function App() {
             </button>
           ))}
         </nav>
+        <NotificationsBell />
         <span className="username" title={`role: ${role}`}>{username}</span>
         {/* Fixed 34×34 .icon-btn square (theme.css) — "日本語" wraps and clips
             inside it at this font-size, so both directions use a 2-letter

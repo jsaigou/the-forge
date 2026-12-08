@@ -20,8 +20,8 @@ func TestProcedurePreview_MappedKind(t *testing.T) {
 	db := openDB(t)
 	s := New(Deps{Store: db})
 	src, err := s.CreateAction(context.Background(), ActionDraft{
-		Kind: KindRestartForgeUnit, Title: "restart forge-stt", Risk: RiskLow, CreatedBy: "smith",
-		Detail: mustJSON(t, restartUnitDetail{Unit: "forge-stt"}),
+		Kind: KindRestartForgeUnit, Title: "restart forge-comfyui", Risk: RiskLow, CreatedBy: "smith",
+		Detail: mustJSON(t, restartUnitDetail{Unit: "forge-comfyui"}),
 	})
 	if err != nil {
 		t.Fatalf("CreateAction: %v", err)
@@ -70,8 +70,8 @@ func TestProcedurize_RestartForgeUnit_EndToEnd(t *testing.T) {
 	s.bgCtx = context.Background()
 
 	src, err := s.CreateAction(context.Background(), ActionDraft{
-		Kind: KindRestartForgeUnit, Title: "restart forge-stt", Risk: RiskLow, CreatedBy: "smith",
-		Detail: mustJSON(t, restartUnitDetail{Unit: "forge-stt"}),
+		Kind: KindRestartForgeUnit, Title: "restart forge-comfyui", Risk: RiskLow, CreatedBy: "smith",
+		Detail: mustJSON(t, restartUnitDetail{Unit: "forge-comfyui"}),
 	})
 	if err != nil {
 		t.Fatalf("CreateAction: %v", err)
@@ -96,8 +96,8 @@ func TestProcedurize_RestartForgeUnit_EndToEnd(t *testing.T) {
 	if final.Status != StatusDone {
 		t.Fatalf("replacement status = %s, want done (result=%+v)", final.Status, final.Result)
 	}
-	if len(restarted) != 1 || restarted[0] != "forge-stt" {
-		t.Fatalf("restarted = %v, want [forge-stt]", restarted)
+	if len(restarted) != 1 || restarted[0] != "forge-comfyui" {
+		t.Fatalf("restarted = %v, want [forge-comfyui]", restarted)
 	}
 
 	source, err := s.GetAction(context.Background(), src.ID)
@@ -116,8 +116,8 @@ func TestProcedurize_NotPending_Refused(t *testing.T) {
 	db := openDB(t)
 	s := New(Deps{Store: db, Cfg: func() *config.Config { return &config.Config{} }})
 	src, err := s.CreateAction(context.Background(), ActionDraft{
-		Kind: KindRestartForgeUnit, Title: "restart forge-stt", Risk: RiskLow, CreatedBy: "smith",
-		Detail: mustJSON(t, restartUnitDetail{Unit: "forge-stt"}),
+		Kind: KindRestartForgeUnit, Title: "restart forge-comfyui", Risk: RiskLow, CreatedBy: "smith",
+		Detail: mustJSON(t, restartUnitDetail{Unit: "forge-comfyui"}),
 	})
 	if err != nil {
 		t.Fatalf("CreateAction: %v", err)

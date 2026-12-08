@@ -49,6 +49,24 @@ func TestComfyUIHealth_UnitInactive(t *testing.T) {
 	}
 }
 
+// systemd still answers for a unit name it has no file for (inactive, dead, LoadState not-found, seen on ForgeHost 2026-12-02); that is a setting to correct,
+// not a service that stopped. A failed unit that is also not-found (awaiting reset-failed) keeps its failure reason.
+func TestComfyUIHealth_MissingUnitIsNamedNotCalledStopped(t *testing.T) {
+	mk := func(st collector.UnitState) Finding {
+		return runComfyUIHealth(context.Background(), &CheckEnv{ComfyUIEnabled: true, ComfyUIUnit: "forge-comfyuii",
+			Snap: &collector.Snapshot{Units: map[string]collector.UnitState{"forge-comfyuii": st}}})
+	}
+	if f := mk(collector.UnitState{ActiveState: "inactive", SubState: "dead", LoadState: "not-found"}); !strings.Contains(f.Summary, "no unit named forge-comfyuii") || !strings.Contains(f.Summary, "smith.comfyui.unit") {
+		t.Errorf("a missing unit must say systemd has no such unit and name the setting: %q", f.Summary)
+	}
+	if f := mk(collector.UnitState{ActiveState: "inactive", SubState: "dead", LoadState: "loaded"}); !strings.Contains(f.Summary, "isn't running") {
+		t.Errorf("a real stopped unit still reads as not running: %q", f.Summary)
+	}
+	if f := mk(collector.UnitState{ActiveState: "failed", SubState: "failed", Result: "exit-code", LoadState: "not-found"}); !strings.Contains(f.Summary, "crashed") {
+		t.Errorf("a failed unit keeps its failure reason even when its file is gone: %q", f.Summary)
+	}
+}
+
 func TestComfyUIHealth_UnitActiveNoPortConfigured(t *testing.T) {
 	env := &CheckEnv{
 		ComfyUIEnabled: true,

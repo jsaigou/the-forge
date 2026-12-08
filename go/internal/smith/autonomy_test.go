@@ -44,10 +44,11 @@ func setAutonomyPolicy(t *testing.T, s *Smith, p AutonomyPolicy) {
 }
 
 // TestMaybeAutoRunProcedure_EndToEnd drives the real proposeFrom → autonomy
-// hook path (RunChecks finds forge-stt down, proposes a restart, and
+// hook path (RunChecks finds a port down, a restart is proposed, and
 // standing autonomy — opted in below — auto-procedurizes + executes it
 // with no human approval).
 func TestMaybeAutoRunProcedure_EndToEnd(t *testing.T) {
+	restartOnDownPort(t)
 	execAt := time.Date(2026, 8, 20, 12, 0, 0, 0, time.UTC)
 	db := openDB(t)
 	cfg := &config.Config{Ports: map[string]int{"stt": 8084}}
@@ -77,7 +78,7 @@ func TestMaybeAutoRunProcedure_EndToEnd(t *testing.T) {
 			return false
 		}
 		for _, a := range actions {
-			if a.Kind == KindRestartForgeUnit && a.DedupeKey == KindRestartForgeUnit+":forge-stt" {
+			if a.Kind == KindRestartForgeUnit && a.DedupeKey == KindRestartForgeUnit+":forge-comfyui" {
 				sourceID = a.ID
 				return a.Status == StatusSuperseded
 			}
@@ -85,7 +86,7 @@ func TestMaybeAutoRunProcedure_EndToEnd(t *testing.T) {
 		return false
 	})
 	if sourceID == 0 {
-		t.Fatal("no restart_forge_unit proposal for forge-stt was created")
+		t.Fatal("no restart_forge_unit proposal for forge-comfyui was created")
 	}
 
 	actions, err := s.ListActions(context.Background(), "", nil, 0)
@@ -105,8 +106,8 @@ func TestMaybeAutoRunProcedure_EndToEnd(t *testing.T) {
 		a, _ := s.GetAction(context.Background(), replacementID)
 		return a != nil && a.Status != StatusExecuting && a.Status != StatusApproved && a.Status != StatusPending
 	})
-	if len(restarted) != 1 || restarted[0] != "forge-stt" {
-		t.Fatalf("restarted = %v, want [forge-stt] — autonomy should have executed the restart unattended", restarted)
+	if len(restarted) != 1 || restarted[0] != "forge-comfyui" {
+		t.Fatalf("restarted = %v, want [forge-comfyui] — autonomy should have executed the restart unattended", restarted)
 	}
 }
 
@@ -121,8 +122,8 @@ func TestMaybeAutoRunProcedure_GlobalKillSwitch(t *testing.T) {
 	})
 	fid := seedAlwaysOnPortsFinding(t, s, SeverityWarn)
 	src, err := s.CreateAction(context.Background(), ActionDraft{
-		Kind: KindRestartForgeUnit, Title: "restart forge-stt", Risk: RiskLow, CreatedBy: "smith",
-		Detail: mustJSON(t, restartUnitDetail{Unit: "forge-stt"}), FindingID: &fid,
+		Kind: KindRestartForgeUnit, Title: "restart forge-comfyui", Risk: RiskLow, CreatedBy: "smith",
+		Detail: mustJSON(t, restartUnitDetail{Unit: "forge-comfyui"}), FindingID: &fid,
 	})
 	if err != nil {
 		t.Fatalf("CreateAction: %v", err)
@@ -145,8 +146,8 @@ func TestMaybeAutoRunProcedure_ProcedureNotOptedIn(t *testing.T) {
 	setAutonomyPolicy(t, s, AutonomyPolicy{Enabled: true}) // no procedures opted in
 	fid := seedAlwaysOnPortsFinding(t, s, SeverityWarn)
 	src, err := s.CreateAction(context.Background(), ActionDraft{
-		Kind: KindRestartForgeUnit, Title: "restart forge-stt", Risk: RiskLow, CreatedBy: "smith",
-		Detail: mustJSON(t, restartUnitDetail{Unit: "forge-stt"}), FindingID: &fid,
+		Kind: KindRestartForgeUnit, Title: "restart forge-comfyui", Risk: RiskLow, CreatedBy: "smith",
+		Detail: mustJSON(t, restartUnitDetail{Unit: "forge-comfyui"}), FindingID: &fid,
 	})
 	if err != nil {
 		t.Fatalf("CreateAction: %v", err)
@@ -180,8 +181,8 @@ func TestMaybeAutoRunProcedure_StaleFindingDeclines(t *testing.T) {
 	})
 	fid := seedAlwaysOnPortsFinding(t, s, SeverityWarn) // stale — recorded when it WAS down
 	src, err := s.CreateAction(context.Background(), ActionDraft{
-		Kind: KindRestartForgeUnit, Title: "restart forge-stt", Risk: RiskLow, CreatedBy: "smith",
-		Detail: mustJSON(t, restartUnitDetail{Unit: "forge-stt"}), FindingID: &fid,
+		Kind: KindRestartForgeUnit, Title: "restart forge-comfyui", Risk: RiskLow, CreatedBy: "smith",
+		Detail: mustJSON(t, restartUnitDetail{Unit: "forge-comfyui"}), FindingID: &fid,
 	})
 	if err != nil {
 		t.Fatalf("CreateAction: %v", err)
@@ -220,8 +221,8 @@ func TestMaybeAutoRunProcedure_CooldownBlocksRepeat(t *testing.T) {
 
 	fid := seedAlwaysOnPortsFinding(t, s, SeverityWarn)
 	src, err := s.CreateAction(context.Background(), ActionDraft{
-		Kind: KindRestartForgeUnit, Title: "restart forge-stt", Risk: RiskLow, CreatedBy: "smith",
-		Detail: mustJSON(t, restartUnitDetail{Unit: "forge-stt"}), FindingID: &fid,
+		Kind: KindRestartForgeUnit, Title: "restart forge-comfyui", Risk: RiskLow, CreatedBy: "smith",
+		Detail: mustJSON(t, restartUnitDetail{Unit: "forge-comfyui"}), FindingID: &fid,
 	})
 	if err != nil {
 		t.Fatalf("CreateAction: %v", err)

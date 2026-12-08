@@ -32,10 +32,12 @@
     <div id="setupBody">
       <p class="lead">A live voice conversation: you talk, the model answers, no typing. Say who it is and what is going on, then press Start. Use headphones, or it will hear itself.</p>
 
-      <div id="modelRow" class="row" hidden>
-        <label>Model <select id="model"></select></label>
+      <div id="modelRow" class="row">
+        <label id="modelPick" hidden>Model <select id="model"></select></label>
+        <span id="engineState" class="pill" role="status" aria-live="polite" title="Whether the model is loaded on the server" hidden></span>
         <span id="modelNotes" class="hint"></span>
       </div>
+      <p id="gpuNote" class="hint warn gpu-note" role="status" aria-live="polite" hidden></p>
 
       <div id="cardBox" hidden>
         <div class="row scenario">
@@ -133,6 +135,14 @@
 
   <section id="live" class="card" aria-labelledby="liveTitle" hidden>
     <h2 id="liveTitle">Now</h2>
+    <div id="engineGate" class="gate" role="group" aria-labelledby="gateText" hidden>
+      <p id="gateText" class="gate-text"></p>
+      <p id="gateDetail" class="hint" aria-live="polite"></p>
+      <div class="row">
+        <button type="button" id="gateLoad" class="primary big">Load and start</button>
+        <button type="button" id="gateCancel" class="big">Cancel</button>
+      </div>
+    </div>
     <div class="live-grid">
     <div class="live-main">
     <div class="row actions live-actions">

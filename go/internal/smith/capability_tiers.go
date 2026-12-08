@@ -139,8 +139,8 @@ func (s *Smith) ProposeCapabilityTiers(ctx context.Context) (*CapabilityTierProp
 	}
 
 	br := s.Brain(ctx)
-	if br.Resolution == BrainDeterministicOnly {
-		if s.settingModel(ctx) == "" {
+	if br.Resolution == BrainDeterministicOnly || len(s.brainLoadCandidates(ctx, br)) > 0 {
+		if br.Resolution == BrainDeterministicOnly && s.settingModel(ctx) == "" && len(s.brainLoadCandidates(ctx, br)) == 0 {
 			return nil, errors.New("smith: no brain model configured — cannot judge capability tiers")
 		}
 		br = s.ensureBrainLoaded(ctx)

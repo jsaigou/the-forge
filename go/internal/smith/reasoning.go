@@ -1201,8 +1201,9 @@ func (s *Smith) runReasoningTurn(ctx context.Context, convID, msgID int64, userT
 	// is visible (smith:status events) instead of a silent pre-202 block.
 	br := s.Brain(ctx)
 	var brainLoadMS int64
-	if br.Resolution == BrainDeterministicOnly {
-		if s.settingModel(ctx) == "" {
+	candidates := s.brainLoadCandidates(ctx, br)
+	if br.Resolution == BrainDeterministicOnly || len(candidates) > 0 {
+		if br.Resolution == BrainDeterministicOnly && s.settingModel(ctx) == "" && len(candidates) == 0 {
 			// No brain configured at all — nothing to load; the old
 			// synchronous path answered deterministically here and so do we
 			// (no notice: this is configuration, not a failure).
@@ -1210,6 +1211,9 @@ func (s *Smith) runReasoningTurn(ctx context.Context, convID, msgID int64, userT
 			return
 		}
 		model := s.settingModel(ctx)
+		if len(candidates) > 0 {
+			model = candidates[0]
+		}
 		// The missing separator between "model" and %s here was a real,
 		// long-standing bug (every production status line since this shipped
 		// read "loading brain modelqwen38-27b…" with no space) — fixed in

@@ -13,8 +13,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"strings"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/jsaigou/the-forge/internal/engine"
@@ -210,12 +210,13 @@ func (s *Server) handleReservationCancel(w http.ResponseWriter, r *http.Request)
 // couldLoadResponse mirrors sched.Placement for the wire (performance-level
 // routing, Sprint P2, 2026-09-13).
 type couldLoadResponse struct {
-	Slot       string              `json:"slot"`
-	Evict      []string            `json:"evict"`
-	EvictComfy bool                `json:"evict_comfyui"`
-	Message    string              `json:"message"`
-	Terminal   bool                `json:"terminal"`
-	Reason     sched.RefusalReason `json:"reason,omitempty"`
+	Slot             string              `json:"slot"`
+	Evict            []string            `json:"evict"`
+	EvictSpecialists []string            `json:"evict_specialists"`
+	EvictComfy       bool                `json:"evict_comfyui"`
+	Message          string              `json:"message"`
+	Terminal         bool                `json:"terminal"`
+	Reason           sched.RefusalReason `json:"reason,omitempty"`
 }
 
 // handleSchedulerCouldLoad answers "would EnsureLoaded(model) succeed right
@@ -257,8 +258,12 @@ func (s *Server) handleSchedulerCouldLoad(w http.ResponseWriter, r *http.Request
 	if evict == nil {
 		evict = []string{}
 	}
+	specialists := pl.EvictSpecialists
+	if specialists == nil {
+		specialists = []string{}
+	}
 	writeJSON(w, http.StatusOK, couldLoadResponse{
-		Slot: pl.Slot, Evict: evict, EvictComfy: pl.EvictComfy,
+		Slot: pl.Slot, Evict: evict, EvictSpecialists: specialists, EvictComfy: pl.EvictComfy,
 		Message: pl.Message, Terminal: pl.Terminal, Reason: pl.Reason,
 	})
 }
@@ -450,7 +455,7 @@ func (s *Server) handleLoad(w http.ResponseWriter, r *http.Request) {
 
 	// BE-2 (F3, docs/v5-review-fixes.md): this direct-slot-load path calls
 	// Engine.Load straight through — unlike the scheduler's EnsureLoaded
-	// (a0/MCP), it never consulted memory at all before this fix, so a
+	// (a0), it never consulted memory at all before this fix, so a
 	// dashboard-triggered load could over-subscribe every slot with no
 	// warning ("4 healthy that can't fit", "no eviction warning"). Reject
 	// up front with the fit check's reason (which already names the
@@ -1097,28 +1102,15 @@ func (s *Server) handleTTS(w http.ResponseWriter, r *http.Request) {
 	s.runUnitOp(w, r, unit, "tts", "tts")
 }
 
-// handleFixedInfraService starts/stops one of the always-on fixed infra
-// services (STT/Embedding/Aligner) — Tier 1 Sprint 2, Voice & Speech
-// settings: these had no start/stop route at all before this sprint (only
-// TTS did). Unit names are the same literals handleInfraServices already
-// uses to build these services' rows (services_handlers.go); presence in
-// cfg.Ports gates whether this deployment has the service at all, matching
-// handleInfraServices's own gate.
-func (s *Server) handleFixedInfraService(name, unit string) http.HandlerFunc {
+// handlePoolInfraService starts/stops one of the fixed infra services the specialist pool provides (STT, Embedding, Aligner). There
+// is no unit behind them: without a default member for the function the request is refused.
+func (s *Server) handlePoolInfraService(name string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if s.deps.Config == nil {
-			writeErrorCode(w, http.StatusServiceUnavailable, "not_available", map[string]any{"resource": "config"}, "config not available")
-			return
-		}
-		if _, ok := s.deps.Config().Ports[name]; !ok {
-			writeErrorCode(w, http.StatusNotFound, "service_not_configured", map[string]any{"detail": name+" is not configured on this deployment"}, name+" is not configured on this deployment")
-			return
-		}
-		// A service whose function the specialist pool answers is started and stopped through the pool, not as its old unit (ADR-0022).
 		if s.poolFixedInfraOp(w, r, name, strings.HasSuffix(r.URL.Path, "/start")) {
 			return
 		}
-		s.runUnitOp(w, r, unit, name, name)
+		detail := name + " has no default engine in the specialist pool"
+		writeErrorCode(w, http.StatusNotFound, "service_not_configured", map[string]any{"detail": detail}, detail)
 	}
 }
 

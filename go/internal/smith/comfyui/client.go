@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -43,6 +44,8 @@ type HTTPClient struct {
 // NewHTTPClient returns a Client against baseURL (e.g.
 // "http://127.0.0.1:3001", smith.comfyui.url).
 func NewHTTPClient(baseURL string) *HTTPClient {
+	// Requests are built as BaseURL + "/queue", so a trailing slash on the setting would send "//queue".
+	baseURL = strings.TrimRight(baseURL, "/")
 	return &HTTPClient{BaseURL: baseURL, http: &http.Client{Timeout: clientTimeout}}
 }
 

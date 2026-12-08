@@ -64,11 +64,11 @@ func TestValidateParams(t *testing.T) {
 		params  map[string]string
 		wantErr bool
 	}{
-		{"valid", map[string]string{"unit": "forge-stt"}, false},
+		{"valid", map[string]string{"unit": "forge-comfyui"}, false},
 		{"missing", map[string]string{}, true},
 		{"empty value", map[string]string{"unit": ""}, true},
 		{"disallowed shape", map[string]string{"unit": "forge stt; rm -rf /"}, true},
-		{"unknown extra key", map[string]string{"unit": "forge-stt", "extra": "x"}, true},
+		{"unknown extra key", map[string]string{"unit": "forge-comfyui", "extra": "x"}, true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -95,7 +95,7 @@ func TestShallowTokenAllowed(t *testing.T) {
 		v    string
 		want bool
 	}{
-		{"forge-stt", true},
+		{"forge-comfyui", true},
 		{"headroom@deepseek", true},
 		{"forge-compress@local", true},
 		{"a1", true},

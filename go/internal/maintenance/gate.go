@@ -6,7 +6,7 @@
 // or unload, no unit restarts, and the scheduler's own idle eviction stands
 // down. Enforcement is a decorator over engine.Engine (engine_wrap.go), not
 // a change to the frozen Contract 2 interface — every caller (a0 router,
-// MCP, httpapi, the profiler, smith itself) is covered by construction,
+// httpapi, the profiler, smith itself) is covered by construction,
 // since they all share the one wrapped engine value main.go hands out.
 //
 // A maintenance window must never be able to get stuck active: it carries a

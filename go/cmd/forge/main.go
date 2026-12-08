@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Command forge is The Forge V5 single-binary daemon: dashboard +
-// scheduler + a0 router + MCP in one process (docs/v5-plan.md design
+// scheduler + a0 router in one process (docs/v5-plan.md design
 // decision 3).
 //
 // Phase 9a integration wiring (this file): the Phase 1 stub implementations
@@ -10,7 +10,7 @@
 //
 //	store.Open  →  engine.NewDBus (systemd) + engine.NewManager
 //	            →  collector.New (probe loop)  →  sched.New
-//	            →  authz.New  →  httpapi.New / router.NewWithDeps / mcp.NewWithDeps
+//	            →  authz.New  →  httpapi.New / router.NewWithDeps
 //
 // The engine↔collector cycle (the engine pings the collector to open the
 // hang-detection cooldown; the collector reads the engine for slot occupancy)
@@ -40,6 +40,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -60,7 +61,6 @@ import (
 	"github.com/jsaigou/the-forge/internal/httpapi"
 	"github.com/jsaigou/the-forge/internal/inflight"
 	"github.com/jsaigou/the-forge/internal/maintenance"
-	"github.com/jsaigou/the-forge/internal/mcp"
 	"github.com/jsaigou/the-forge/internal/modalitydetect"
 	"github.com/jsaigou/the-forge/internal/profile"
 	"github.com/jsaigou/the-forge/internal/providers"
@@ -134,6 +134,28 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "radiance" {
 		if err := runRadianceCLI(os.Args[2:], os.Stdout, os.Stderr); err != nil {
 			log.Fatalf("forge radiance: %v", err)
+		}
+		return
+	}
+	// duplex register: the catalog rows and pool occupant for a full-duplex speech-to-speech engine (duplex_cli.go).
+	if len(os.Args) > 1 && os.Args[1] == "duplex" {
+		if err := runDuplexCLI(os.Args[2:], os.Stdout, os.Stderr); err != nil {
+			log.Fatalf("forge duplex: %v", err)
+		}
+		return
+	}
+	// embeddings register: the specialist-pool engine that answers embeddings (embeddings_cli.go).
+	if len(os.Args) > 1 && os.Args[1] == "embeddings" {
+		if err := runEmbeddingsCLI(os.Args[2:], os.Stdout, os.Stderr); err != nil {
+			log.Fatalf("forge embeddings: %v", err)
+		}
+		return
+	}
+
+	// stt register: the speech-to-text pool engine (stt_cli.go).
+	if len(os.Args) > 1 && os.Args[1] == "stt" {
+		if err := runSTTCLI(os.Args[2:], os.Stdout, os.Stderr); err != nil {
+			log.Fatalf("forge stt: %v", err)
 		}
 		return
 	}
@@ -298,6 +320,10 @@ func main() {
 	// an LLM load never takes memory a restarting always-on specialist needs (ADR-0022).
 	var specialistReserved atomic.Pointer[func() int64]
 	var specialistDeclared atomic.Pointer[func() int64]
+	// specialistReclaimable / specialistUnload bridge the specialist pool (built after the engine and scheduler) to the fit gate and the
+	// scheduler: FitPlan offers idle on-demand members as recovery, the scheduler executes the unload. Nil until the pool exists.
+	var specialistReclaimable atomic.Pointer[func(context.Context) []string]
+	var specialistUnload atomic.Pointer[func(context.Context, string) error]
 	// pooledConfig answers "is this catalog config hosted by the specialist pool?" for the engine, the scheduler and the router (ADR-0022: a pooled
 	// config has exactly one owner and is never loaded into an LLM slot). Set once the pool exists.
 	var pooledConfig atomic.Pointer[func(context.Context, string) bool]
@@ -323,6 +349,12 @@ func main() {
 				return (*f)()
 			}
 			return 0
+		},
+		ReclaimableSpecialists: func() []string {
+			if f := specialistReclaimable.Load(); f != nil {
+				return (*f)(context.Background())
+			}
+			return nil
 		},
 		Cfg:    getCfg,
 		Sys:    dbusConn,
@@ -426,6 +458,7 @@ func main() {
 	var routerSrv *router.Server
 
 	// ── Collector (single probe loop) ──────────────────────────────────────
+	watchedUnits := &settingUnitsMemo{} // remembers each watched unit's last good setting across probe cycles
 	coll := collector.New(collector.Options{
 		Cfg:         getCfg,
 		Systemd:     dbusConn,
@@ -435,6 +468,12 @@ func main() {
 		Proc:        proc,
 		Hostname:    hostname,
 		ExtraUnits:  extraUnits(cfg),
+		// The units Smith watches by operator setting (the forge-duplex transport and ComfyUI) are read on every probe cycle: set or changed while the
+		// daemon runs, they are probed from the next cycle with no restart. ComfyUI used to be probed only because a console bookmark happened to name
+		// the same unit, so a mistyped smith.comfyui.unit was never probed at all.
+		ExtraUnitsFunc: func() []string {
+			return watchedUnits.read(ctx, settings, smith.SettingDuplexUnit, smith.SettingComfyUIUnit)
+		},
 		SpecialistDeclaredBytes: func() int64 {
 			if f := specialistDeclared.Load(); f != nil {
 				return (*f)()
@@ -640,6 +679,14 @@ func main() {
 		// loaded slots alone cannot free enough memory. The operator opt-out
 		// lives in the scheduler config (comfyui_evictable, default on).
 		ComfyUI: newComfyUISeam(comfyUnit, comfyURL, dbusConn),
+		// Specialist seam: unloads the idle on-demand pool member FitPlan names when loaded slots cannot free enough memory. The pool
+		// exists later in startup, so the closure dereferences the pointer at call time.
+		Specialist: &sched.SpecialistSeam{Unload: func(ctx context.Context, slot string) error {
+			if f := specialistUnload.Load(); f != nil {
+				return (*f)(ctx, slot)
+			}
+			return fmt.Errorf("specialist eviction is not wired")
+		}},
 		// RouteSync (a0 model-label sync on load) is left nil: the V5 router
 		// catalog reads live collector snapshots, so it does not need the V4
 		// push-based _sync_router_route.
@@ -741,6 +788,8 @@ func main() {
 
 	// specialistProblems is set once the specialist pool exists (it is built after Smith); the specialist_pool check reads it through this pointer.
 	var specialistProblems atomic.Pointer[func(context.Context) []smith.SpecialistProblem]
+	// poolMembers is set at the same moment; the duplex_readiness check reads the pool's slot states through it.
+	var poolMembers atomic.Pointer[func(context.Context) []smith.PoolMember]
 	// The host probes smith's checks use (git, journalctl, binary --version): one command runner, with the smith binary-path rule injected.
 	hostProbes := hostprobe.Probes{Run: hostprobe.ExecRunner{}, BinaryPathAllowed: smith.BinaryPathAllowed}
 	var speechReport atomic.Pointer[func(context.Context) (speechsetup.Report, error)]
@@ -754,6 +803,13 @@ func main() {
 		},
 		SpecialistProblems: func(ctx context.Context) []smith.SpecialistProblem {
 			f := specialistProblems.Load()
+			if f == nil {
+				return nil
+			}
+			return (*f)(ctx)
+		},
+		PoolMembers: func(ctx context.Context) []smith.PoolMember {
+			f := poolMembers.Load()
 			if f == nil {
 				return nil
 			}
@@ -834,7 +890,6 @@ func main() {
 			}
 			return "", fmt.Errorf("provider %q not found", provider)
 		},
-		CompressorProvisioner: compressorProvisioner,
 	})
 	// Periodic sweeps (smith.schedule — quick hourly, deep daily by default,
 	// both disable-able). Sweeps are pure reads + findings persistence; the
@@ -846,7 +901,7 @@ func main() {
 	// ── Scheduler jobs runner (P3 — cron-style forced loads) ──────────────
 	// Fires enabled scheduler_jobs rows whose next_run_at has passed by
 	// calling scheduler.EnsureLoaded with requested_by="cron:<name>" — the
-	// same entry point a0/MCP/dashboard use, so placement, reservations,
+	// same entry point a0/dashboard use, so placement, reservations,
 	// and queue attribution all behave identically. AdvanceMissed skips
 	// (never replays) runs missed while the daemon was down; Run exits on
 	// ctx cancellation for graceful shutdown.
@@ -895,6 +950,7 @@ func main() {
 		Catalog:      catalogResolver{cfg: getCfg, estimate: reg.WeightEstimateBytes},
 		SlotLaunches: db.SlotLaunches(),
 		ModelRoots:   func() []string { return specialist.ModelRoots(getCfg().Paths.ModelsDir, specialist.EngineRoot) },
+		VetProgram:   checkBuildBinaryPath,
 		// The same live memory budget the LLM fit gate uses; on a probe error the gate is open and the launcher's own failure handling remains.
 		FreeBytes: func() int64 {
 			b, err := eng.MemoryBudget()
@@ -932,6 +988,10 @@ func main() {
 	specialistReserved.Store(&reservedFn)
 	declaredFn := specialistPool.DeclaredBytes
 	specialistDeclared.Store(&declaredFn)
+	reclaimableFn := specialistPool.Reclaimable
+	specialistReclaimable.Store(&reclaimableFn)
+	unloadSpecialistFn := specialistPool.Unload
+	specialistUnload.Store(&unloadSpecialistFn)
 	pooledFn := specialistPool.PooledConfig
 	pooledConfig.Store(&pooledFn)
 	problemsFn := func(ctx context.Context) []smith.SpecialistProblem {
@@ -942,6 +1002,15 @@ func main() {
 		return out
 	}
 	specialistProblems.Store(&problemsFn)
+	membersFn := func(ctx context.Context) []smith.PoolMember {
+		snap := specialistPool.Snapshot(ctx)
+		out := make([]smith.PoolMember, 0, len(snap))
+		for _, s := range snap {
+			out = append(out, smith.PoolMember{Slot: s.Slot, Occupant: s.Occupant, State: s.State, Leases: s.Leases})
+		}
+		return out
+	}
+	poolMembers.Store(&membersFn)
 	speechFn := func(ctx context.Context) (speechsetup.Report, error) {
 		engines, err := db.Specialist().ListOccupants(ctx)
 		if err != nil {
@@ -1067,31 +1136,18 @@ func main() {
 		SlotKind:     slotKindLookup(db.SlotLaunches(), time.Now),
 	})
 
-	// ── MCP server ─────────────────────────────────────────────────────────
-	mcpSrv := mcp.NewWithDeps(mcp.Deps{
-		Sched:  scheduler,
-		Engine: wrappedEng,
-		Auth:   auth,
-		// Audit roadmap R3 (docs/v5-mcp-audit.md): MCP fleet mutations are
-		// audit-logged with the bearer key name as actor.
-		Audit: db.Audit(),
-		// Audit roadmap R2: list_models reads the same catalog seam a0's
-		// BuildModelsResponse uses, so the two listings cannot drift.
-		Catalog: db.Catalog(),
-	})
-
-	runServers(ctx, cancel, cfg, db, &cfgHolder, mergedProvider, version, api, routerSrv, mcpSrv)
+	runServers(ctx, cancel, cfg, db, &cfgHolder, mergedProvider, version, api, routerSrv)
 }
 
-// runServers starts the three Contract-1 listeners (dashboard :5000, a0
-// :8085, MCP :8095) and blocks in the signal/shutdown loop until the
+// runServers starts the two listeners (dashboard :5000, a0 :8085; the MCP
+// server on :8095 was removed 2026-12-03) and blocks in the signal/shutdown loop until the
 // process is asked to exit. SIGINT/SIGTERM shut down gracefully; SIGHUP
 // re-reads the store-backed config into cfgHolder (engine + collector pick
 // it up on their next cycle) and invalidates the merged-config cache — no
 // file to re-parse post-cutover (TOML decommission Phase 3,
 // docs/v5-toml-decommission.md §4), so listener/API/router changes still
 // need a restart.
-func runServers(ctx context.Context, cancel context.CancelFunc, cfg *config.Config, db *store.DB, cfgHolder *atomic.Pointer[config.Config], mergedProvider *mergedConfigProvider, version string, api *httpapi.Server, routerSrv *router.Server, mcpSrv *mcp.Server) {
+func runServers(ctx context.Context, cancel context.CancelFunc, cfg *config.Config, db *store.DB, cfgHolder *atomic.Pointer[config.Config], mergedProvider *mergedConfigProvider, version string, api *httpapi.Server, routerSrv *router.Server) {
 	dashSrv := &http.Server{
 		Addr:              cfg.Server.Listen,
 		Handler:           api.Handler(),
@@ -1102,19 +1158,13 @@ func runServers(ctx context.Context, cancel context.CancelFunc, cfg *config.Conf
 		Handler:           routerSrv.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
-	mcpHTTP := &http.Server{
-		Addr:              cfg.Server.MCPListen,
-		Handler:           mcpSrv.Handler(),
-		ReadHeaderTimeout: 10 * time.Second,
-	}
 
-	errCh := make(chan error, 3)
+	errCh := make(chan error, 2)
 	go func() { errCh <- listenAndServe(dashSrv, "dashboard", cfg.Server.Listen) }()
 	go func() { errCh <- listenAndServe(a0Srv, "a0", cfg.Server.RouterListen) }()
-	go func() { errCh <- listenAndServe(mcpHTTP, "mcp", cfg.Server.MCPListen) }()
 
-	log.Printf("forge %s listening: dashboard=%s a0=%s mcp=%s",
-		version, cfg.Server.Listen, cfg.Server.RouterListen, cfg.Server.MCPListen)
+	log.Printf("forge %s listening: dashboard=%s a0=%s",
+		version, cfg.Server.Listen, cfg.Server.RouterListen)
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
@@ -1132,7 +1182,6 @@ func runServers(ctx context.Context, cancel context.CancelFunc, cfg *config.Conf
 			defer shutCancel()
 			_ = dashSrv.Shutdown(shutCtx)
 			_ = a0Srv.Shutdown(shutCtx)
-			_ = mcpHTTP.Shutdown(shutCtx)
 			return
 		case err := <-errCh:
 			if err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -1201,6 +1250,101 @@ func extraUnits(cfg *config.Config) []string {
 	return units
 }
 
+// settingUnitsMemo reads the systemd unit names held by settings keys and remembers the last value each key read successfully. The collector re-asks every
+// probe cycle and probes exactly the names it is given, so a unit missing from one answer is missing from that cycle's snapshot: comfyui_health would call
+// a running unit "isn't running" and duplex_readiness would say it cannot verify. A transient failure to READ a setting (a locked database) must not do
+// that, so on a real read error the last good value is reused, as the collector itself reuses the previous unit states when its own probe fails. A key
+// that is genuinely unset, cleared or malformed is an answer, not a failure, and reads as empty.
+type settingUnitsMemo struct {
+	mu   sync.Mutex
+	last map[string]string
+}
+
+func (m *settingUnitsMemo) read(ctx context.Context, settings store.Settings, keys ...string) []string {
+	var units []string
+	for _, k := range keys {
+		u, err := readStoredString(ctx, settings, k)
+		m.mu.Lock()
+		if m.last == nil {
+			m.last = map[string]string{}
+		}
+		if err != nil {
+			u = m.last[k] // the answer is unknown right now: keep what was last known
+		} else {
+			m.last[k] = u
+		}
+		m.mu.Unlock()
+		if u != "" {
+			units = append(units, u)
+		}
+	}
+	return units
+}
+
+// settingUnits reads the systemd unit names held by the given settings keys, skipping unset ones, with no memory of earlier reads.
+func settingUnits(ctx context.Context, settings store.Settings, keys ...string) []string {
+	return (&settingUnitsMemo{}).read(ctx, settings, keys...)
+}
+
+// settingLog remembers the last problem logged for each settings key, so a failure that persists is logged once and again only if it changes: the
+// readers below run every collector probe cycle (about every 2 s), and one line per cycle would bury the journal.
+var settingLog = struct {
+	sync.Mutex
+	last map[string]string
+}{last: map[string]string{}}
+
+// logSettingProblem logs msg for key unless it is the same problem as last time; an empty msg means the key reads cleanly now, so a later failure
+// is logged again.
+//
+// The decision is made under the lock and the write happens after it is released: this lock is shared by every settings reader (the collector's probe, the
+// scheduler, HTTP handlers), and a stalled stderr must not hold all of them up behind one log line.
+func logSettingProblem(key, msg string) {
+	settingLog.Lock()
+	emit := false
+	if msg == "" {
+		delete(settingLog.last, key)
+	} else if settingLog.last[key] != msg {
+		settingLog.last[key] = msg
+		emit = true
+	}
+	settingLog.Unlock()
+	if emit {
+		log.Print(msg)
+	}
+}
+
+// storedString reads a settings key holding a JSON string. Unset, empty, or not a string reads as "" (a missing key is normal); a real read failure also
+// reads as "" so the caller degrades to "not configured", but it is logged (once per distinct problem), never swallowed.
+func storedString(ctx context.Context, settings store.Settings, key string) string {
+	v, _ := readStoredString(ctx, settings, key)
+	return v
+}
+
+// readStoredString is storedString that also says whether the store could not be READ: readErr is non-nil only for a real read failure (never for an
+// unset key, an empty value, or a value that is not a string, which are answers, not failures), so a caller can tell "nothing is configured" from "the
+// answer is unknown right now".
+func readStoredString(ctx context.Context, settings store.Settings, key string) (v string, readErr error) {
+	raw, err := settings.Get(ctx, key)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			logSettingProblem(key, "")
+			return "", nil
+		}
+		logSettingProblem(key, fmt.Sprintf("forge: reading setting %s: %v", key, err))
+		return "", err
+	}
+	if len(raw) == 0 {
+		logSettingProblem(key, "")
+		return "", nil
+	}
+	if err := json.Unmarshal(raw, &v); err != nil {
+		logSettingProblem(key, fmt.Sprintf("forge: setting %s is not a JSON string: %v", key, err))
+		return "", nil
+	}
+	logSettingProblem(key, "")
+	return v, nil
+}
+
 // comfyUIHelpers builds the two lazily-resolving closures ComfyUI eviction
 // (S1) and the a0/smith seams need: unit resolves the operator-configured
 // systemd unit name (smith.comfyui.unit), footprint reads that unit's live
@@ -1210,17 +1354,7 @@ func extraUnits(cfg *config.Config) []string {
 // edit takes effect without a restart. Empty unit/URL = the deployment has
 // no (configured) ComfyUI and eviction gracefully never proposes it.
 func comfyUIHelpers(ctx context.Context, settings store.Settings, sys *engine.DBus, proc collector.Proc) (unit func() string, footprint func() int64, url func() string) {
-	settingString := func(key string) string {
-		raw, err := settings.Get(ctx, key)
-		if err != nil || len(raw) == 0 {
-			return ""
-		}
-		var v string
-		if json.Unmarshal(raw, &v) != nil {
-			return ""
-		}
-		return v
-	}
+	settingString := func(key string) string { return storedString(ctx, settings, key) }
 	unit = func() string { return settingString(smith.SettingComfyUIUnit) }
 	url = func() string { return settingString(smith.SettingComfyUIURL) }
 	footprint = func() int64 {

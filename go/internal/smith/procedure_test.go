@@ -636,7 +636,7 @@ func TestReconcileExecuting_SkipsProcedureKind(t *testing.T) {
 	}
 	restart, err := s.CreateAction(ctx, ActionDraft{
 		Kind: KindRestartForgeUnit, Title: "t", Risk: RiskLow, CreatedBy: "op",
-		Detail: mustJSON(t, restartUnitDetail{Unit: "forge-stt"}),
+		Detail: mustJSON(t, restartUnitDetail{Unit: "forge-comfyui"}),
 	})
 	if err != nil {
 		t.Fatalf("CreateAction(restart): %v", err)

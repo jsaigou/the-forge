@@ -857,12 +857,12 @@ func (s *Server) registerV1Routes(mux *http.ServeMux) {
 	mux.Handle("POST /api/v1/tts/start", s.requireRole(authz.RoleOperator)(http.HandlerFunc(s.handleTTS)))
 	mux.Handle("POST /api/v1/tts/stop", s.requireRole(authz.RoleOperator)(http.HandlerFunc(s.handleTTS)))
 	// STT/Embedding/Aligner start/stop (Tier 1 Sprint 2, Voice & Speech settings).
-	mux.Handle("POST /api/v1/stt/start", s.requireRole(authz.RoleOperator)(s.handleFixedInfraService("stt", "forge-stt")))
-	mux.Handle("POST /api/v1/stt/stop", s.requireRole(authz.RoleOperator)(s.handleFixedInfraService("stt", "forge-stt")))
-	mux.Handle("POST /api/v1/embedding/start", s.requireRole(authz.RoleOperator)(s.handleFixedInfraService("embedding", "forge-embedding")))
-	mux.Handle("POST /api/v1/embedding/stop", s.requireRole(authz.RoleOperator)(s.handleFixedInfraService("embedding", "forge-embedding")))
-	mux.Handle("POST /api/v1/aligner/start", s.requireRole(authz.RoleOperator)(s.handleFixedInfraService("aligner", "forge-aligner")))
-	mux.Handle("POST /api/v1/aligner/stop", s.requireRole(authz.RoleOperator)(s.handleFixedInfraService("aligner", "forge-aligner")))
+	mux.Handle("POST /api/v1/stt/start", s.requireRole(authz.RoleOperator)(s.handlePoolInfraService("stt")))
+	mux.Handle("POST /api/v1/stt/stop", s.requireRole(authz.RoleOperator)(s.handlePoolInfraService("stt")))
+	mux.Handle("POST /api/v1/embedding/start", s.requireRole(authz.RoleOperator)(s.handlePoolInfraService("embedding")))
+	mux.Handle("POST /api/v1/embedding/stop", s.requireRole(authz.RoleOperator)(s.handlePoolInfraService("embedding")))
+	mux.Handle("POST /api/v1/aligner/start", s.requireRole(authz.RoleOperator)(s.handlePoolInfraService("aligner")))
+	mux.Handle("POST /api/v1/aligner/stop", s.requireRole(authz.RoleOperator)(s.handlePoolInfraService("aligner")))
 
 	// Modes CRUD (Contract 1 §5). C1-Q3 resolved as WON'T-DO: modes live in
 	// the read-only, human-owned config file (design decision 1) and the PWA
@@ -1116,6 +1116,8 @@ func (s *Server) registerV1Routes(mux *http.ServeMux) {
 	mux.Handle("POST /api/v1/duplex/resolve", s.requireRole(authz.RoleOperator)(http.HandlerFunc(s.handleDuplexResolve)))
 	mux.Handle("POST /api/v1/duplex/renew", s.requireRole(authz.RoleOperator)(http.HandlerFunc(s.handleDuplexRenew)))
 	mux.Handle("POST /api/v1/duplex/release", s.requireRole(authz.RoleOperator)(http.HandlerFunc(s.handleDuplexRelease)))
+	mux.Handle("GET /api/v1/duplex/engines", s.requireRole(authz.RoleOperator)(http.HandlerFunc(s.handleDuplexEngines)))
+	mux.Handle("POST /api/v1/duplex/load", s.requireRole(authz.RoleOperator)(http.HandlerFunc(s.handleDuplexLoad)))
 	mux.Handle("GET /api/v1/speech/defaults", s.requireRole(authz.RoleOperator)(http.HandlerFunc(s.handleSpeechDefaultsGet)))
 	mux.Handle("GET /api/v1/speech/readiness", s.requireRole(authz.RoleOperator)(http.HandlerFunc(s.handleSpeechReadiness)))
 	mux.Handle("GET /api/v1/speech/recipes", s.requireRole(authz.RoleOperator)(http.HandlerFunc(s.handleSpeechRecipes)))
@@ -1266,7 +1268,7 @@ func (s *Server) withAuth(next http.Handler) http.Handler {
 }
 
 // scopeAllows reports whether a key of the given scope may call method path. The catalog scope admits the catalog API, the caller's own session,
-// and revoking itself; the speech scope admits only the two speech-engine calls, the reads of the engine list and of speech readiness; the speech setup
+// and revoking itself; the duplex scope admits the three lease calls, the engine-state read and the lease-free load; the speech scope admits only the two speech-engine calls, the reads of the engine list and of speech readiness; the speech setup
 // scope admits listing the engine recipes, registering one, and reading readiness and the external tool links; each also has the session and health
 // reads and may revoke itself.
 func scopeAllows(scope, method, path string) bool {
@@ -1281,7 +1283,8 @@ func scopeAllows(scope, method, path string) bool {
 		return (method == "GET" && (path == "/api/v1/speech/recipes" || path == "/api/v1/speech/readiness" || path == "/api/v1/external-tools")) ||
 			(method == "POST" && isRecipeRegisterPath(path)) || common
 	case authz.ScopeDuplex:
-		return (method == "POST" && (path == "/api/v1/duplex/resolve" || path == "/api/v1/duplex/renew" || path == "/api/v1/duplex/release")) || common
+		return (method == "POST" && (path == "/api/v1/duplex/resolve" || path == "/api/v1/duplex/renew" || path == "/api/v1/duplex/release" || path == "/api/v1/duplex/load")) ||
+			(method == "GET" && path == "/api/v1/duplex/engines") || common
 	}
 	return false
 }
@@ -1498,7 +1501,7 @@ func (s *Server) csrfOK(r *http.Request) bool {
 // requireAssurance wraps a handler with an assurance-level check (§3.5).
 // Must run after withAuth (the Identity must already be in the request
 // context). Bearer-key identities (KeyID != "") skip the policy matrix
-// (§5: "Bearer-key API paths are unchanged and skip this") — a0/MCP
+// (§5: "Bearer-key API paths are unchanged and skip this") — a0
 // consumers authenticate this way and can't perform WebAuthn/TOTP step-up.
 // Session identities are checked against the policy for the given resource
 // key. On shortfall, returns 403 { "error": "step_up_required", "required":
@@ -1675,7 +1678,7 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 // writeErrorCode is writeError's additive companion (i18n Phase 2,
 // docs/adr/0016-localization.md): the response gains a stable machine `code`
 // and optional `params` alongside the unchanged English `error` string.
-// `error` is the English message, exactly what the retired bare writeError sent — no existing consumer (a0/MCP/CLI/tests) is affected by adopting
+// `error` is the English message, exactly what the retired bare writeError sent — no existing consumer (a0/CLI/tests) is affected by adopting
 // this at a call site. The web PWA's apiErrorMessage (lib/api.ts) renders
 // `t("errors:"+code, params)` when the errors.json catalog has an entry for
 // `code`, falling back to `error` verbatim otherwise — so a call site may

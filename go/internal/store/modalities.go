@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 package store
 
+import "slices"
+
 // Modality-gap reasons (Sprint J1 vocabulary, verbatim — these strings are
 // wire-facing via registry.ModalityGap.Reason).
 const (
@@ -60,6 +62,9 @@ func ResolveModalitiesForEngine(c Config, mdl Model, mmprojMissing, requiresMMPr
 	}
 
 	if requiresMMProj {
+		// "video" is established from a Radiance container's own metadata. Nothing says a projector engine takes it
+		// (a model can have both kinds of config), so it is not inherited here; an explicit override still can.
+		mdl.Modalities = slices.DeleteFunc(slices.Clone(mdl.Modalities), func(m string) bool { return m == "video" })
 		if c.MMProjArtifactID == 0 {
 			return newTextOnlyResolution(nonText(mdl.Modalities), ModalityReasonNoMMProj)
 		}

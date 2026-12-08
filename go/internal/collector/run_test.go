@@ -653,6 +653,32 @@ func TestCompressorProxyUnitsDiscovered(t *testing.T) {
 	}
 }
 
+// TestExtraUnitsFuncIsReadEveryCycle: a unit named by an operator setting (the forge-duplex transport) must be probed from the cycle after the
+// setting appears, with no daemon restart (the check that reads it had to say "restart" before this seam existed).
+func TestExtraUnitsFuncIsReadEveryCycle(t *testing.T) {
+	cfg := testConfig(t)
+	sys := &fakeSystemd{}
+	sys.set("forge-duplex", "active", "running")
+	var name string
+	c := New(Options{
+		Cfg:      func() *config.Config { return cfg },
+		Systemd:  sys,
+		GPU:      &GPU{DRMRoot: t.TempDir()},
+		Proc:     Proc{Root: t.TempDir()},
+		BaseURL:  func(port int) string { return "http://127.0.0.1:1" },
+		DialPort: func(port int) bool { return false },
+		ExtraUnitsFunc: func() []string { return []string{name} },
+	})
+	if _, ok := c.ProbeNow(context.Background()).Units["forge-duplex"]; ok {
+		t.Fatal("the unit was probed before the setting named it")
+	}
+	name = "forge-duplex" // the operator sets smith.duplex.unit while the daemon runs
+	u, ok := c.ProbeNow(context.Background()).Units["forge-duplex"]
+	if !ok || !u.Active() {
+		t.Fatalf("a unit named after start must be probed on the next cycle: ok=%v %+v", ok, u)
+	}
+}
+
 // TestCompressorProxyUnitsUseRealUnitName is the regression test for a real
 // bug found live on ForgeHost 2026-07-28: the "aiand" provider's actual systemd
 // unit was "headroom-external" (a provider nickname vs. its real unit,

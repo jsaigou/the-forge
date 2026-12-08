@@ -3,6 +3,7 @@
 import {
   SAMPLE_RATE, FRAME_SAMPLES, FRAME_MS, LinearResampler, FrameAssembler, FramePacer, Playout, DuplexSession, Percentiles,
 } from './duplex-client.js';
+import { gpuNotice } from './gpu-note.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -140,7 +141,8 @@ function onModel() {
   S.model = S.config.models.find((m) => m.id === $('model').value) || S.config.models[0];
   remember('model', S.model.id);
   $('modelNotes').textContent = S.model.notes || '';
-  $('modelRow').hidden = S.config.models.length < 2; // one model needs no choosing
+  $('modelPick').hidden = S.config.models.length < 2; // one model needs no choosing (the engine state beside it is still shown)
+  showEngineState(null); refreshEngine();
   $('cardBox').hidden = S.model.card === 'none';
   for (const e of document.querySelectorAll('.haruOnly')) e.hidden = S.model.card !== 'haru';
   for (const e of document.querySelectorAll('.refOnly')) e.hidden = !S.model.reference;
@@ -518,6 +520,202 @@ class Recorder {
   }
 }
 
+// ---- the engine behind the model --------------------------------------------------------------------------------------------------------
+// Starting a conversation used to load a cold engine silently: about a minute and about 13 GB, with no way to decline. Now the page asks first. The
+// state comes from /api/engine (talk-studio relays forge-duplex, which asks the Forge's pool); a server with no pool behind it answers known:false and the
+// page starts as it always did. POST /api/session is untouched, so a client that skips this still gets the silent load.
+
+const ENGINE_POLL_MS = 1500;
+const ENGINE_GIVE_UP_S = 240;
+const WHY = { always_on: 'always on', leased: 'in use', busy: 'busy', recently_used: 'used a moment ago', starting: 'starting or stopping' };
+
+function gb(bytes) { if (!bytes) return ''; const g = bytes / 2 ** 30; return g >= 10 ? String(Math.round(g)) : g.toFixed(1); }
+function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
+
+// Live regions announce again when their text node is replaced, even by identical text, so the polled indicators write only what changed.
+function setText(el, text) { if (el.textContent !== text) el.textContent = text; }
+function setHidden(el, hidden) { if (el.hidden !== hidden) el.hidden = hidden; }
+
+// The engine's state, or {err} saying why it cannot be told (the server is unreachable, or refuses). Never throws. The start gate needs the difference
+// between "the service has no engine pool" (info.known is false: start as before) and "the check itself failed" (ask first, see ensureEngine).
+async function lookEngine(modelId) {
+  try { return { info: await api('GET', '/api/engine?model=' + encodeURIComponent(modelId || S.model.id)) }; } catch (err) { return { err }; }
+}
+
+// The engine's state, or null when it cannot be told. For the passive indicator, which just stays as it was when the check fails.
+async function fetchEngine(modelId) {
+  const r = await lookEngine(modelId);
+  return r.info || null;
+}
+
+// The advice under the model row when something else is generating on the same GPU (docs/duplex/service.md). Advice only: it never disables Start or Load.
+// It clears itself on the next state update that no longer says "generating", and it says nothing when the answer has no gpu block or the server is unknown.
+function showGpuNote(info) {
+  const el = $('gpuNote');
+  const text = info && info.known && info.engine ? gpuNotice(info.gpu, S.model && S.model.label) : '';
+  setText(el, text); setHidden(el, !text);
+}
+
+// The pill beside the model picker.
+function showEngineState(info) {
+  const b = $('engineState');
+  showGpuNote(info);
+  if (!info || !info.known || !info.engine) { setHidden(b, true); return; }
+  const e = info.engine;
+  const shown = { ready: ['Loaded', 'live'], loading: ['Loading…', 'working'], off: ['Not loaded', ''], failed: ['Last load failed', 'error'], unavailable: ['Unavailable', 'error'] };
+  const [text, kind] = shown[e.state] || [e.state, ''];
+  const title = e.reason || e.error || 'Whether the model is loaded on the server';
+  setText(b, text);
+  if (b.dataset.s !== kind) b.dataset.s = kind;
+  if (b.title !== title) b.title = title;
+  setHidden(b, false);
+}
+
+async function refreshEngine() {
+  if (!S.config || !S.config.duplex_configured || !S.model) return;
+  const gen = S.engineGen = (S.engineGen || 0) + 1;
+  const id = S.model.id;
+  const info = await fetchEngine(id);
+  if (gen !== S.engineGen || id !== S.model.id) return; // the model changed while asking: this answer is for another one
+  showEngineState(info);
+}
+
+// What is in the way, in plain words: "kokoro (always on), worker (in use)".
+function blockersText(e) {
+  const list = (e.blockers || []).map((b) => `${b.occupant} (${WHY[b.why] || b.why})`);
+  return list.length ? `Waiting on: ${list.join(', ')}.` : '';
+}
+
+// One question at a time, shown above the live panel. gateAsk resolves 'primary' or 'cancel'; gateHide settles it from outside (the user ended the start).
+let gateResolve = null;
+function gateAsk({ text, detail = '', primary = '', cancel = 'Cancel' }) {
+  $('gateText').textContent = text; $('gateDetail').textContent = detail;
+  $('gateLoad').hidden = !primary; $('gateLoad').textContent = primary;
+  $('gateCancel').hidden = false; $('gateCancel').textContent = cancel;
+  $('engineGate').hidden = false;
+  return new Promise((resolve) => { gateResolve = resolve; });
+}
+function gateUpdate(text, detail = '') { $('gateText').textContent = text; $('gateDetail').textContent = detail; }
+// A button was pressed: settle the question but leave the panel up, so the user sees what happens next instead of a blank gap.
+function gateSettle(value) { const r = gateResolve; gateResolve = null; if (r) r(value); }
+// The panel stays up with no buttons while a request is in flight.
+function gateBusy(text) { gateUpdate(text); $('gateLoad').hidden = true; $('gateCancel').hidden = true; $('engineGate').hidden = false; }
+function gateHide(result) {
+  $('engineGate').hidden = true;
+  const r = gateResolve; gateResolve = null;
+  if (r) r(result);
+}
+
+// Show why an engine cannot be loaded now. 'retry' when it may clear by itself (the user can check again), 'cancel' otherwise.
+async function gateRefusal(label, e) {
+  const reason = {
+    disabled: `${label} is turned off in the Forge, so it cannot be loaded.`,
+    stopped: `${label} was stopped on the Forge and has to be started there first.`,
+    unloading: `${label} is being unloaded; it can be loaded again in a moment.`,
+    no_room: `${label} cannot be loaded right now: the Forge has no free room and nothing may be unloaded to make space.`,
+    not_enough_memory: `${label} cannot be loaded right now: ${e.reason || 'there is not enough free memory'}.`,
+  }[e.reason_code] || `${label} cannot be loaded right now${e.reason ? ': ' + e.reason : ''}.`;
+  const transient = e.reason_code === 'no_room' || e.reason_code === 'unloading';
+  const wait = transient && e.retry_after_s ? ` It should clear in about ${e.retry_after_s} s.` : '';
+  const r = await gateAsk({ text: reason, detail: (blockersText(e) + wait).trim(), primary: transient ? 'Check again' : '', cancel: 'Close' });
+  return r === 'primary' ? 'retry' : r;
+}
+
+// Poll until the engine reports ready. Returns 'go', 'cancel' (the user gave up waiting; the load itself carries on, or it failed), 'stale', or 'retry'
+// (it fell back to off: the pool could not place it after all. The banner says why; the caller looks again and asks again, which always needs a click).
+async function waitForEngine(label, stale) {
+  const t0 = performance.now();
+  let cancelled = false, misses = 0;
+  const onCancel = gateAsk({ text: `Loading ${label}…`, detail: 'It keeps loading in the background if you cancel, and unloads itself when nobody uses it.', cancel: 'Cancel' })
+    .then((r) => { cancelled = true; return r; });
+  for (;;) {
+    await Promise.race([sleep(ENGINE_POLL_MS), onCancel]);
+    if (cancelled) return stale() ? 'stale' : 'cancel';
+    if (stale()) { gateHide('stale'); return 'stale'; }
+    const secs = Math.round((performance.now() - t0) / 1000);
+    const info = await fetchEngine();
+    if (cancelled) return stale() ? 'stale' : 'cancel';
+    if (!info || !info.known) {
+      if (++misses < 4) { gateUpdate(`Loading ${label}… (${secs} s)`, 'The server did not answer; trying again.'); continue; }
+      gateHide('cancel'); banner('Lost touch with the server while the model was loading. Try again in a moment.'); return 'cancel';
+    }
+    misses = 0;
+    showEngineState(info);
+    const e = info.engine;
+    if (e.state === 'ready') { gateHide('go'); return 'go'; }
+    if (e.state === 'loading') { gateUpdate(`Loading ${label}… (${secs} s)`, 'A cold start takes about a minute. It keeps loading in the background if you cancel.'); }
+    else if (e.state === 'failed') { gateHide('cancel'); banner(`${label} did not load: ${e.error || e.reason || 'the engine failed to start'}.`); return 'cancel'; }
+    else {
+      // Back to off: the pool could not place it after all (something took the room), or the start failed without a record. Say why, then let the
+      // caller look again: it re-offers the load (a click) or shows the refusal (a click), so this cannot loop by itself.
+      gateHide('retry');
+      banner(e.error ? `${label} did not load: ${e.error}.` : `${label} could not be loaded: ${e.reason || 'the Forge did not have room for it'}.`);
+      return 'retry';
+    }
+    if (secs > ENGINE_GIVE_UP_S) { gateHide('cancel'); banner(`${label} is still not loaded after ${ENGINE_GIVE_UP_S} s. Check the Forge.`); return 'cancel'; }
+  }
+}
+
+// The gate in front of the conversation. 'go' = start now; 'cancel' = the user said no or it cannot load (the page is back at idle); 'stale' = the start
+// was ended while this waited (end() has already tidied up).
+async function ensureEngine(stale) {
+  let look = await lookEngine(), info = look.info;
+  const refresh = async () => { look = await lookEngine(); info = look.info; };
+  for (;;) {
+    if (stale()) return 'stale';
+    if (look.err) {
+      // The check itself failed. Starting may load the model (about a minute and roughly 13 GB), which is the surprise this gate exists to prevent, so do
+      // not start in silence: say what failed and let the user check again or stop.
+      const label = S.model.label;
+      const ask = await gateAsk({ text: `Could not check whether ${label} is loaded: ${look.err.message}.`,
+        detail: 'If it is not loaded, starting would load it (about a minute and roughly 13 GB of memory), so nothing was started.', primary: 'Check again', cancel: 'Close' });
+      if (stale() || ask !== 'primary') { gateHide(); return stale() ? 'stale' : 'cancel'; }
+      gateBusy('Checking again…'); await refresh(); continue;
+    }
+    if (!info || !info.known) return 'go'; // no engine pool behind the service (a development mode): start as before
+    showEngineState(info);
+    const e = info.engine, label = S.model.label;
+    if (e.state === 'ready') return 'go';
+    if (e.state === 'loading') {
+      const r = await waitForEngine(label, stale);
+      if (r !== 'retry') return r;
+      await refresh(); continue;
+    }
+    if (!e.can_load) {
+      const r = await gateRefusal(label, e);
+      if (r === 'retry') { gateBusy('Checking again…'); await refresh(); continue; }
+      gateHide();
+      return stale() ? 'stale' : 'cancel';
+    }
+    const mem = gb(e.memory_bytes);
+    const ask = await gateAsk({ text: `${label} is not loaded. Loading takes about a minute${mem ? ` and uses about ${mem} GB of memory` : ''}. Load it now?`,
+      detail: [e.error ? `Its last load failed: ${e.error}.` : '', gpuNotice(info.gpu, label)].filter(Boolean).join(' '), primary: 'Load and start', cancel: 'Cancel' });
+    if (stale() || ask !== 'primary') { gateHide(); return stale() ? 'stale' : 'cancel'; }
+    gateBusy(`Asking the server to load ${label}…`);
+    let started;
+    try {
+      started = await api('POST', '/api/engine/load', { model: S.model.id });
+    } catch (err) {
+      if (err.status === 409 && err.data && err.data.engine) {
+        // The pool would not make room (something cannot be unloaded). Say so, and offer to check again when it may clear.
+        info = { known: true, engine: err.data.engine }; look = { info };
+        const r = await gateRefusal(label, info.engine);
+        if (r === 'retry') { gateBusy('Checking again…'); await refresh(); continue; }
+        gateHide();
+        return stale() ? 'stale' : 'cancel';
+      }
+      gateHide();
+      banner(`${label} could not be loaded: ${err.message}`);
+      return 'cancel';
+    }
+    if (stale()) { gateHide(); return 'stale'; }
+    showEngineState(started);
+    const r = await waitForEngine(label, stale);
+    if (r !== 'retry') return r;
+    await refresh();
+  }
+}
+
 // ---- the conversation -------------------------------------------------------------------------------------------------------------------
 
 function busy(on) {
@@ -558,6 +756,16 @@ async function start() {
       return;
     }
     // End was pressed while the browser's permission prompt was open: end() found no microphone to stop, so stop the one that just arrived.
+    if (stale()) { S.mic.stop(); S.mic = null; return; }
+    // Is the model loaded? If not, ask before loading it (about a minute and a lot of memory). The microphone is already held, as it is during a cold start.
+    const gate = await ensureEngine(stale);
+    gateHide(); // whatever the answer, the question is over
+    if (gate !== 'go') {
+      if (S.mic) { S.mic.stop(); S.mic = null; }
+      S.pacer = S.assembler = null;
+      if (gate === 'cancel' && !stale()) { busy(false); status('Ready'); refreshEngine(); }
+      return;
+    }
     if (stale()) { S.mic.stop(); S.mic = null; return; }
     const card = readCard();
     let reference = null;
@@ -655,6 +863,7 @@ function stateChanged(state) {
 async function end(why, isError) {
   if (S.ended) return;
   S.ended = true;
+  gateHide('stale'); // a start that was still asking about the engine stops asking
   clearInterval(S.timer); clearInterval(S.uiTimer); S.timer = S.uiTimer = null;
   if (S.mic) { S.mic.stop(); S.mic = null; }
   const snap = S.session ? S.session.snapshot() : null;
@@ -664,6 +873,7 @@ async function end(why, isError) {
   status(isError ? 'Ended with a problem' : 'Ended', isError ? 'error' : '');
   $('engineMsg').textContent = '';
   busy(false);
+  refreshEngine(); // the pill: the model is still loaded after a conversation, until it has been idle long enough to unload
   $('live').hidden = !snap; // a start that failed before any session has nothing to show
   if (S.rec) {
     const r = S.rec; S.rec = null;
@@ -752,6 +962,10 @@ async function boot() {
   $('presetName').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); savePreset(); } else if (e.key === 'Escape') closePresetName(); });
   twoStep($('presetDelete'), deletePreset);
   $('start').addEventListener('click', start);
+  $('gateLoad').addEventListener('click', () => gateSettle('primary'));
+  $('gateCancel').addEventListener('click', () => gateSettle('cancel'));
+  // Keep the engine pill honest while the page sits idle (someone else may load or unload the model); not while a conversation is on.
+  setInterval(() => { if (!document.hidden && !document.body.classList.contains('is-live')) refreshEngine(); }, 10000);
   $('cLanguage').addEventListener('change', onCardLanguage);
   $('voiceLang').addEventListener('change', setVoiceLanguage);
   $('samplePreview').addEventListener('click', previewSample);

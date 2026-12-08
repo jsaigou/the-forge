@@ -139,8 +139,6 @@ function AgentSection({ t }: { t: TFunction }) {
       <P>{t("guide.agent.a0_router.p1")}</P>
       <H>{t("guide.agent.getting_a_key.heading")}</H>
       <P><Trans i18nKey="guide.agent.getting_a_key.p1" ns="help" components={TAGS} /></P>
-      <H>{t("guide.agent.mcp.heading")}</H>
-      <P><Trans i18nKey="guide.agent.mcp.p1" ns="help" components={TAGS} /></P>
     </div>
   );
 }

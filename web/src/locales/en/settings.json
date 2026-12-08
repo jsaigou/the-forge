@@ -49,7 +49,6 @@
       "hostname": "Hostname",
       "dashboard_listen": "Dashboard listen",
       "a0_listen": "a0 router listen",
-      "mcp_listen": "MCP listen",
       "readonly_note": "Read-only here for transparency — the same fields are editable in the Danger Zone, behind arm+step-up+preflight."
     },
     "service_links": {
@@ -566,6 +565,14 @@
       "new_button": "+ New config",
       "edit": "Edit"
     },
+    "caps_editor": {
+      "title": "Chat template overrides",
+      "help": "Corrects or supplies a chat-template capability that llama.cpp's own /props probe gets wrong, or cannot see at all (nothing reports whether a build honours the enable_thinking kwarg, so an operator has to say). Auto uses the probe from this config's last load; Force on or Force off always wins over it.",
+      "probe": "probe",
+      "auto": "Auto (use probe)",
+      "force_on": "Force on",
+      "force_off": "Force off"
+    },
     "config_form": {
       "name_label": "Name *",
       "variant_label": "Variant *",
@@ -586,6 +593,7 @@
       "text_always": "Text (always)",
       "vision": "Vision",
       "audio": "Audio",
+      "video": "Video",
       "outputs_label": "Output modalities",
       "output_text": "Text",
       "output_speech": "Speech",
@@ -665,6 +673,7 @@
       "text_always": "Text (always)",
       "vision": "Vision",
       "audio": "Audio",
+      "video": "Video",
       "outputs_label": "Output modalities",
       "output_text": "Text",
       "output_speech": "Speech",
@@ -1127,10 +1136,6 @@
       "label": "Dashboard listen address",
       "help": "host:port the dashboard + API bind to. Checked with a real bind probe when changed (skipped when unchanged, since the daemon is already bound to it)."
     },
-    "danger.mcp_listen": {
-      "label": "MCP listen address",
-      "help": "host:port the MCP server binds to."
-    },
     "danger.models_dir": {
       "label": "Models directory",
       "help": "Directory containing GGUF model weight files."
@@ -1382,7 +1387,7 @@
     },
     "smith.brain_chain": {
       "label": "smith brain fallback chain",
-      "help": "Ordered local configs smith tries when it needs to escalate to a brain — a loaded, idle member answers with zero load wait, otherwise smith falls down the chain toward smith.model."
+      "help": "Local configs smith uses as its brain, best first. It uses the first one, loading it if there is free memory for it; otherwise it falls back to the next. The last one is loaded by the normal scheduler rules."
     },
     "smith.build_refresh_watchlist": {
       "label": "build-refresh watchlist",
@@ -1407,10 +1412,6 @@
     "smith.thresholds.build_refresh_behind_n": {
       "label": "Build-refresh drift threshold",
       "help": "How many commits a tracked build must drift behind upstream before smith proposes a rebuild. Below-threshold drift still shows as an info finding, it just doesn't propose a rebuild."
-    },
-    "smith.thresholds.compressor_failopen_warn_pct": {
-      "label": "Compressor fail-open warn %",
-      "help": "Fail-open rate threshold (%) — smith proposes raising the compressor fail-open budget when the 1-hour rolling rate exceeds this."
     },
     "smith.thresholds.device_lost_window_minutes": {
       "label": "Device-lost detection window",

@@ -34,7 +34,7 @@ func CronRequestedBy(jobName string) string { return "cron:" + jobName }
 
 // JobsDeps wires the runner. Ensure and Jobs are required.
 type JobsDeps struct {
-	// Ensure is the same entry point a0/MCP/dashboard share — normally
+	// Ensure is the same entry point a0/dashboard share — normally
 	// Core.EnsureLoaded; fakes in tests. The runner pins SmallJob=false /
 	// Priority=0: a scheduled batch window is ordinary-priority work.
 	Ensure func(ctx context.Context, req EnsureRequest) (Ticket, error)

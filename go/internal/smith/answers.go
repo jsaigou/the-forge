@@ -106,8 +106,6 @@ func entityCheck(entity string) string {
 	switch entity {
 	case "comfyui":
 		return "comfyui_health"
-	case "compressor":
-		return "compressor_reachability"
 	case "a0":
 		return "a0_reachability"
 	case "forge":
@@ -182,6 +180,7 @@ func (s *Smith) healthAnswerFromFinding(entity string, f Finding) FastAnswer {
 				evidenceAs[string](f.Evidence, "unit"),
 				evidenceAs[bool](f.Evidence, "unit_active"),
 				evidenceAs[string](f.Evidence, "unit_state"),
+				evidenceAs[string](f.Evidence, "unit_load_state"),
 				evidenceAs[string](f.Evidence, "unit_result"),
 				evidenceAs[int32](f.Evidence, "unit_exec_main_status"),
 				evidenceAs[int](f.Evidence, "port")))
@@ -746,15 +745,11 @@ func (s *Smith) answerKB(ctx context.Context, intent Intent) (FastAnswer, bool) 
 
 // ── action ────────────────────────────────────────────────────────────────
 
-// restartUnitEntities maps a FamilyAction entity (e.g. "restart_forge-stt")
+// restartUnitEntities maps a FamilyAction entity (e.g. "restart_comfyui")
 // to the real systemd unit name. The TTS unit is read from config at runtime
 // (cfg.Server.TTSUnit) since it's deployment-specific.
 var restartUnitEntities = map[string]string{
-	"restart_forge-stt":       "forge-stt",
-	"restart_forge-embedding": "forge-embedding",
-	"restart_forge-aligner":   "forge-aligner",
-	"restart_comfyui":         "forge-comfyui",
-	"restart_compressor":      "headroom@local",
+	"restart_comfyui": "forge-comfyui",
 }
 
 func (s *Smith) answerAction(ctx context.Context, intent Intent) (FastAnswer, bool) {
@@ -941,8 +936,6 @@ func entityLabel(entity string) string {
 	switch entity {
 	case "comfyui":
 		return "ComfyUI"
-	case "compressor":
-		return "compressor"
 	case "a0":
 		return "a0"
 	case "forge":
@@ -970,11 +963,6 @@ func healthAdjective(entity string, f Finding) string {
 			return "up"
 		}
 		return "unreachable"
-	case "compressor":
-		if f.Severity == SeverityOK {
-			return "healthy"
-		}
-		return "unhealthy"
 	}
 	if f.Severity == SeverityOK {
 		return "healthy"

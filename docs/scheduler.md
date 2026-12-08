@@ -25,8 +25,7 @@ it calls into the scheduler's `EnsureLoaded`, which:
 or mutating scheduler state, so a second connection can poll load progress while another request
 against the same model sits blocked inside `EnsureLoaded`.
 
-MCP (below) is a separate, secondary path for agents that want to actively manage the fleet
-(pre-warm a model, inspect queue state) - it is not part of this consumer path.
+There is no separate agent-facing control path: agents just ask a0 for a model.
 
 ## Eviction Philosophy: On-Demand Only
 
@@ -82,7 +81,7 @@ fast requests avoid getting stuck behind large, slow ones in the queue.
 
 Reservations let you reserve a resource (a specific slot, the whole box, or a co-resident
 service like ComfyUI) for a time window, ahead of ordinary on-demand traffic - managed via the
-dashboard's Scheduling page or the scheduler API/MCP tools.
+dashboard's Scheduling page or the scheduler API.
 
 ### Schema
 
@@ -140,54 +139,12 @@ The scheduler's eviction *candidates* stay scoped to the inference slots only; a
 service is a coordination feature (so agents/humans know not to start a job during someone
 else's reserved window), not an eviction target itself.
 
-## MCP's Role
+## No agent control surface
 
-MCP is a **secondary control/introspection/negotiation surface** for agents that want to actively
-manage the fleet. It is explicitly **not** the mechanism by which ordinary inference traffic gets
-a model loaded - that happens automatically at a0 (`EnsureLoaded`, above). An agent using only
-chat completions through a0 never needs to touch MCP at all.
-
-MCP is for agents that want to:
-
-- Inspect fleet/queue status before deciding what to do next (what's loaded, what's busy, what
-  would fit if requested, current queue depth and position - including other agents' queued work,
-  since the priority-jump negotiation in the queue is visible here).
-- **Trigger a load directly** (pre-warm a model ahead of sending real inference through a0):
-  this is not a read-only surface.
-- Create, list, modify, and cancel reservations, subject to the ownership rules above.
-
-### Tools
-
-`GET /v1/tools` (no auth) returns each tool's name, description, `mutating` flag, and input
-schema - that discovery listing is the authoritative wire shape, so consult it rather than
-assuming one.
-
-| Tool | Purpose |
-|---|---|
-| `status` | Fleet + queue state: what's loaded, what's busy, queue depth/positions. |
-| `can_fit(model)` | Would `model` fit right now? Strictly a read-only fit check - takes only `model`, triggers no load or eviction. |
-| `ensure_loaded(model)` | Trigger a load, blocking with a timeout - mirrors what a0 does internally for ordinary traffic, but callable directly. |
-| `unload(model)` | Unload a model from its slot. |
-| `list_reservations` | List reservations, optionally filtered. |
-| `create_reservation(...)` | Create a reservation (schema above). |
-| `update_reservation(...)` | Modify a reservation, subject to ownership rules. |
-| `cancel_reservation(...)` | Cancel a reservation, subject to ownership rules. |
-| `list_models` | Model inventory, read-only: visible local Configs + remote Offerings, sourced from the same catalog seam as a0's `/v1/models` so the two listings can't drift. |
-
-All tools are backed by the same in-process scheduler that a0 and the dashboard use.
-
-### Auth
-
-Key-based, **human-minted** - there is no self-service registration endpoint. A human mints each
-key via `forge mint-key -kind mcp -name <agent>` (one key per (kind, name); re-minting the same
-name rotates it, and the token prints once). The key's *name* is the caller identity: it becomes
-`requested_by` (loads/unloads) and `created_by` (reservations), and is never taken from the
-request body. That identity is what makes ownership meaningful ("whose reservation is this,"
-"which agent is queued ahead of me") - MCP callers are always identified, never anonymous.
-
-There is **no tailnet bypass** for MCP, deliberately unlike a0 (see below). Every tool call must
-carry a valid bearer key; auth is checked before tool resolution, and missing auth fails closed.
-`GET /v1/tools` and `GET /healthz` stay unauthenticated by design.
+An earlier version also served an MCP control surface for agents (status, fit check, pre-warm, unload,
+reservations). It was removed: it had no real consumer, and a0 already loads whatever model a request
+names (`EnsureLoaded`, above), so there is nothing an agent needs a second API for. Reservations are
+managed from the dashboard's Scheduling page.
 
 ## a0's Tailnet-Conditional Auth
 

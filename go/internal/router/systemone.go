@@ -114,7 +114,7 @@ func (s *Server) systemOne(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if vision, audio := systemOneMedia(body); vision || audio {
-		if mod, missing := s.missingInputModality(ctx, cfgRow, vision, audio); missing {
+		if mod, missing := s.missingInputModality(ctx, cfgRow, inputNeeds{vision: vision, audio: audio}); missing {
 			writeUnsupportedModality(w, model, mod)
 			return
 		}

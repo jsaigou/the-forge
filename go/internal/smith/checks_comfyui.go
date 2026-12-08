@@ -52,6 +52,7 @@ func runComfyUIHealth(_ context.Context, env *CheckEnv) Finding {
 		"unit_active":           unitActive,
 		"unit_state":            unit.ActiveState,
 		"unit_substate":         unit.SubState,
+		"unit_load_state":       unit.LoadState,
 		"unit_result":           unit.Result,
 		"unit_exec_main_status": unit.ExecMainStatus,
 		"port":                  env.ComfyUIPort,
@@ -60,9 +61,9 @@ func runComfyUIHealth(_ context.Context, env *CheckEnv) Finding {
 	if !unitActive || !portUp {
 		return Finding{CheckID: id, Severity: SeverityInfo,
 			Summary: fmt.Sprintf("ComfyUI unreachable — %s (pruning/GTT checks unavailable until it's running)",
-				comfyUIDownReason(env.ComfyUIUnit, unitActive, unit.ActiveState, unit.Result, unit.ExecMainStatus, env.ComfyUIPort)),
+				comfyUIDownReason(env.ComfyUIUnit, unitActive, unit.ActiveState, unit.LoadState, unit.Result, unit.ExecMainStatus, env.ComfyUIPort)),
 			SummaryKey: "checks.comfyui_health.unreachable",
-			Params:     map[string]any{"reason": comfyUIDownReason(env.ComfyUIUnit, unitActive, unit.ActiveState, unit.Result, unit.ExecMainStatus, env.ComfyUIPort)},
+			Params:     map[string]any{"reason": comfyUIDownReason(env.ComfyUIUnit, unitActive, unit.ActiveState, unit.LoadState, unit.Result, unit.ExecMainStatus, env.ComfyUIPort)},
 			Evidence:   ev}
 	}
 	return Finding{CheckID: id, Severity: SeverityOK, Summary: "ComfyUI reachable", SummaryKey: "checks.comfyui_health.healthy", Evidence: ev}
@@ -74,9 +75,13 @@ func runComfyUIHealth(_ context.Context, env *CheckEnv) Finding {
 // different problems. Returned as a fragment that reads after either
 // "ComfyUI unreachable — " (finding summary) or "ComfyUI is unreachable: "
 // (chat answer).
-func comfyUIDownReason(unit string, active bool, state, result string, execMainStatus int32, port int) string {
+func comfyUIDownReason(unit string, active bool, state, loadState, result string, execMainStatus int32, port int) string {
 	if !active {
 		switch {
+		case unitNotFound(collector.UnitState{ActiveState: state, LoadState: loadState}): // one definition, shared with duplex_readiness (checks_duplex.go)
+			// systemd has no unit file for the name, which is a setting to correct, not a service that stopped. (A not-found unit that is failed keeps
+			// the failure reasons below: systemd also reports not-found for a failed unit awaiting reset-failed.)
+			return fmt.Sprintf("systemd has no unit named %s (check smith.comfyui.unit)", unit)
 		case state == "failed" && result == "oom-kill":
 			return fmt.Sprintf("the %s unit was OOM-killed", unit)
 		case state == "failed" && execMainStatus == 203:

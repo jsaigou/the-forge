@@ -69,9 +69,25 @@ func renewWhileOpen(tg specialist.Target) (stop func()) {
 	return func() { once.Do(func() { close(done) }) }
 }
 
+// poolShape changes one pooled exchange to suit the engine that answers it. The zero value forwards the request and its reply untouched.
+type poolShape struct {
+	body        []byte // replaces the request body when non-nil, with contentType
+	contentType string
+	response    func(*http.Response) error // rewrites the engine's reply
+}
+
+// poolShaper builds the shape once the pool has chosen the engine. A *poolRefusal is answered to the caller and nothing reaches the engine.
+type poolShaper func(context.Context, specialist.Target) (poolShape, *poolRefusal)
+
+// poolRefusal is why a request cannot be given to the chosen engine.
+type poolRefusal struct {
+	status int
+	body   map[string]any
+}
+
 // viaPool sends the request to the pool member for function when there is one. It reports whether it answered (including an error answer); false
 // means the pool has nothing for this request and the caller continues as before. body is the request body, already read; contentType is its type.
-func (s *Server) viaPool(ctx context.Context, w http.ResponseWriter, r *http.Request, function, model, upstreamPath string, body []byte, contentType string) bool {
+func (s *Server) viaPool(ctx context.Context, w http.ResponseWriter, r *http.Request, function, model, upstreamPath string, body []byte, contentType string, shapers ...poolShaper) bool {
 	if s.deps.Specialists == nil {
 		return false
 	}
@@ -94,11 +110,27 @@ func (s *Server) viaPool(ctx context.Context, w http.ResponseWriter, r *http.Req
 		return true
 	}
 	actx := withRouteOpts(ctx, routeOpts{auditAction: "specialist"})
+	var shape poolShape
+	for _, shaper := range shapers {
+		next, refusal := shaper(ctx, tg)
+		if refusal != nil {
+			s.auditOutcome(actx, tg.Occupant, "error", function+":refused slot="+tg.Slot)
+			writeJSON(w, refusal.status, refusal.body)
+			return true
+		}
+		shape = next
+	}
+	if shape.body != nil {
+		body, contentType = shape.body, shape.contentType
+	}
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.Out.URL.Scheme, pr.Out.URL.Host, pr.Out.URL.Path, pr.Out.URL.RawPath = target.Scheme, target.Host, upstreamPath, ""
 			pr.Out.Host = ""
 			pr.Out.Header.Del("Authorization") // the caller's a0 credential is not the member's business
+			if shape.response != nil {
+				pr.Out.Header.Del("Accept-Encoding") // the reply is read here, so it must arrive uncompressed
+			}
 			if contentType != "" {
 				pr.Out.Header.Set("Content-Type", contentType)
 			}
@@ -110,6 +142,11 @@ func (s *Server) viaPool(ctx context.Context, w http.ResponseWriter, r *http.Req
 			writeJSON(rw, http.StatusBadGateway, map[string]string{"error": "specialist upstream unreachable", "model": tg.Occupant})
 		},
 		ModifyResponse: func(resp *http.Response) error {
+			if shape.response != nil {
+				if err := shape.response(resp); err != nil {
+					return err
+				}
+			}
 			label := "ok"
 			if resp.StatusCode >= 400 {
 				label = "4xx"

@@ -591,7 +591,7 @@ func TestBuildContext_RedactsFindingEvidence(t *testing.T) {
 	ctx := context.Background()
 
 	_, err := s.persistFindings(ctx, []Finding{{
-		CheckID:  "compressor_reachability",
+		CheckID:  "a0_reachability",
 		Severity: SeverityWarn,
 		Summary:  "proxy degraded",
 		Evidence: map[string]any{"active_token": "sk-router-shouldnotleak-abcdefgh", "proxy": "deepseek"},

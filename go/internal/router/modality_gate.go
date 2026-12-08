@@ -18,8 +18,13 @@ import (
 	"github.com/jsaigou/the-forge/internal/store"
 )
 
+// inputNeeds is the non-text input a request carries.
+type inputNeeds struct{ vision, audio, video bool }
+
+func (n inputNeeds) none() bool { return !n.vision && !n.audio && !n.video }
+
 // requestModalities reports which non-text inputs a chat request carries, as catalog modality names.
-func requestModalities(body map[string]any) (vision, audio bool) {
+func requestModalities(body map[string]any) (need inputNeeds) {
 	msgs, _ := body["messages"].([]any)
 	for _, m := range msgs {
 		msg, _ := m.(map[string]any)
@@ -28,13 +33,15 @@ func requestModalities(body map[string]any) (vision, audio bool) {
 			part, _ := p.(map[string]any)
 			switch part["type"] {
 			case "image_url", "image":
-				vision = true
+				need.vision = true
 			case "input_audio", "audio_url":
-				audio = true
+				need.audio = true
+			case "video_url", "input_video", "video":
+				need.video = true
 			}
 		}
 	}
-	return vision, audio
+	return need
 }
 
 // targetConfig resolves a requested model name to the catalog config that would serve it: the config itself, or
@@ -60,24 +67,24 @@ func (s *Server) targetConfig(ctx context.Context, model string) (store.Config, 
 	return cfg, true
 }
 
-// missingModality returns the catalog modality ("vision" or "audio") the request needs and the target config
+// missingModality returns the catalog modality ("vision", "audio" or "video") the request needs and the target config
 // cannot take. It fails open: an unresolvable catalog never blocks a request.
 func (s *Server) missingModality(ctx context.Context, model string, body map[string]any) (string, bool) {
-	vision, audio := requestModalities(body)
-	if !vision && !audio {
+	need := requestModalities(body)
+	if need.none() {
 		return "", false
 	}
 	cfg, ok := s.targetConfig(ctx, model)
 	if !ok || cfg.Visibility == "hidden" {
 		return "", false
 	}
-	return s.missingInputModality(ctx, cfg, vision, audio)
+	return s.missingInputModality(ctx, cfg, need)
 }
 
 // missingInputModality is the check itself, for a caller that has already resolved the config and extracted what the request
 // carries (the /v1/systemone body keeps its media in `files`, not in chat messages).
-func (s *Server) missingInputModality(ctx context.Context, cfg store.Config, vision, audio bool) (string, bool) {
-	if !vision && !audio {
+func (s *Server) missingInputModality(ctx context.Context, cfg store.Config, need inputNeeds) (string, bool) {
+	if need.none() {
 		return "", false
 	}
 	res, ok := s.resolveConfigModalities(ctx, cfg)
@@ -89,16 +96,28 @@ func (s *Server) missingInputModality(ctx context.Context, cfg store.Config, vis
 		has[m] = true
 	}
 	switch {
-	case vision && !has["vision"]:
+	case need.vision && !has["vision"]:
 		return "vision", true
-	case audio && !has["audio"]:
+	case need.audio && !has["audio"]:
 		return "audio", true
+	case need.video && !s.mayTakeVideo(ctx, cfg, has):
+		return "video", true
 	}
 	return "", false
 }
 
+// mayTakeVideo says whether a video may be sent to cfg: it is listed, or cfg is a vision config on a projector engine,
+// which may or may not take video. The catalog does not know, so that engine is left to answer, as it was before video
+// had a name here.
+func (s *Server) mayTakeVideo(ctx context.Context, cfg store.Config, has map[string]bool) bool {
+	if has["video"] {
+		return true
+	}
+	return has["vision"] && store.EngineRequiresMMProj(ctx, store.CatalogLookup(s.deps.StoreCatalog), cfg)
+}
+
 func writeUnsupportedModality(w http.ResponseWriter, model, modality string) {
-	input := map[string]string{"vision": "image", "audio": "audio"}[modality]
+	input := map[string]string{"vision": "image", "audio": "audio", "video": "video"}[modality]
 	writeJSON(w, http.StatusBadRequest, map[string]string{
 		"error":    "unsupported_modality",
 		"model":    model,

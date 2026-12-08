@@ -163,6 +163,13 @@ func TestRadianceHostPrereqs_LaunchEnvPathsAndPlugins(t *testing.T) {
 	if f := runRadianceHostPrereqs(ctx, env(fakeLaunchEnv{20: {"RADIANCE_HOME": worldWritable}})); f.Severity != SeverityWarn {
 		t.Errorf("writable home: %s %q", f.Severity, f.Summary)
 	}
+
+	// A RELATIVE RADIANCE_HOME is not looked up against the daemon's working directory (the path loop only judges absolute paths, so nothing
+	// else would ever report it): it must read as cannot verify, never as silently fine (review finding 29).
+	if f := runRadianceHostPrereqs(ctx, env(fakeLaunchEnv{20: {"RADIANCE_HOME": "relative/radiance-home"}})); f.Severity != SeverityOK ||
+		f.SummaryKey != "checks.radiance_host_prereqs.unverified" || !strings.Contains(f.Summary, "not an absolute path") {
+		t.Errorf("relative home: %s %q", f.Severity, f.Summary)
+	}
 }
 
 type homeHost struct {
@@ -177,11 +184,40 @@ func (h homeHost) Getenv(k string) string {
 	return ""
 }
 
-func TestRadianceHostPrereqs_HomeFromProcessEnvironment(t *testing.T) {
+// The daemon's own RADIANCE_HOME says nothing about what the engine loads (the slot shim builds the engine's environment from the build's launch_env).
+func TestRadianceHostPrereqs_DaemonEnvironmentIsNotTheEngines(t *testing.T) {
 	ctx := context.Background()
 	e := &CheckEnv{Catalog: radianceCat(false), Host: homeHost{home: mkdir(t, 0o777)}, CwsrPath: cwsrFile(t, "1")}
-	if f := runRadianceHostPrereqs(ctx, e); f.Severity != SeverityWarn || !strings.Contains(f.Summary, "RADIANCE_HOME") {
-		t.Errorf("env RADIANCE_HOME writable: %s %q", f.Severity, f.Summary)
+	if f := runRadianceHostPrereqs(ctx, e); f.Severity != SeverityOK || f.SummaryKey != "checks.radiance_host_prereqs.ok" {
+		t.Errorf("a world-writable RADIANCE_HOME in the daemon's environment must not be reported: %s %q", f.Severity, f.Summary)
+	}
+}
+
+// With no reader injected, the check reads the launch_env the catalog stores on each build (the production path).
+func TestRadianceHostPrereqs_ReadsLaunchEnvFromCatalogBuilds(t *testing.T) {
+	ctx := context.Background()
+	home := mkdir(t, 0o777)
+	cat := radianceCat(false)
+	cat.builds[1].LaunchEnv = map[string]string{"RADIANCE_HOME": home}
+	f := runRadianceHostPrereqs(ctx, &CheckEnv{Catalog: cat, Host: noEnvHost{}, CwsrPath: cwsrFile(t, "1")})
+	if f.Severity != SeverityWarn || !strings.Contains(f.Summary, "group- or world-writable") {
+		t.Fatalf("the build's own launch_env must be checked: %s %q", f.Severity, f.Summary)
+	}
+	// A retired build is not examined.
+	cat = radianceCat(true)
+	cat.builds[1].LaunchEnv = map[string]string{"RADIANCE_HOME": home}
+	cat.configs = []store.Config{{EngineID: 2}}
+	if f := runRadianceHostPrereqs(ctx, &CheckEnv{Catalog: cat, Host: noEnvHost{}, CwsrPath: cwsrFile(t, "1")}); f.Severity != SeverityOK {
+		t.Errorf("a retired build must be ignored: %s %q", f.Severity, f.Summary)
+	}
+	// Two builds naming two homes: both are examined, not only the first.
+	good := mkdir(t, 0o755)
+	cat = radianceCat(false)
+	cat.builds = append(cat.builds, store.Build{ID: 21, EngineID: 2, Name: "rad2"})
+	cat.builds[1].LaunchEnv = map[string]string{"RADIANCE_HOME": good}
+	cat.builds[2].LaunchEnv = map[string]string{"RADIANCE_HOME": home}
+	if f := runRadianceHostPrereqs(ctx, &CheckEnv{Catalog: cat, Host: noEnvHost{}, CwsrPath: cwsrFile(t, "1")}); f.Severity != SeverityWarn {
+		t.Errorf("the second build's home must be examined: %s %q", f.Severity, f.Summary)
 	}
 }
 

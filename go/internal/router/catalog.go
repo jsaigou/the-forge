@@ -293,7 +293,7 @@ type ModelsResponse struct {
 //
 // VOCABULARY TRAP: that reader only recognizes
 // text|image|audio|video|pdf and silently drops anything else — the
-// catalog's own vocabulary is text|vision|audio, so "vision" MUST be
+// catalog's own vocabulary is text|vision|audio|video, so "vision" MUST be
 // mapped to "image" here (see openCodeModalities) or vision support
 // disappears from OpenCode with no error anywhere.
 type ModelArchitecture struct {
@@ -459,7 +459,7 @@ func nonTextModalities(mods []string) []string {
 	return out
 }
 
-// openCodeModalities maps the catalog's own vocabulary (text|vision|audio)
+// openCodeModalities maps the catalog's own vocabulary (text|vision|audio|video)
 // to the input-modality names the OpenCode discovery plugin's "llama-swap"
 // enricher actually recognizes (text|image|audio|video|pdf — verified
 // against the plugin's real source, not just its docs). "vision" becomes
@@ -473,7 +473,7 @@ func openCodeModalities(storeMods []string) []string {
 	out := make([]string, 0, len(storeMods))
 	for _, m := range storeMods {
 		switch m {
-		case "text", "audio":
+		case "text", "audio", "video":
 			out = append(out, m)
 		case "vision":
 			out = append(out, "image")

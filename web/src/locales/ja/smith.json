@@ -126,14 +126,39 @@
       "ok": "カタログから再構築した起動内容が有効な行{{count}}件と一致"
     },
     "launcher_matches_embedded": {
-      "differs": "インストール済みランチャー{{path}}がこのforgeバイナリ内蔵のシムと異なります — 上書きはしません。比較して意図的に再インストールしてください(他{{more_count}}件)",
-      "ok": "インストール済みスロットランチャー{{count}}件が内蔵シムと一致"
+      "differs": "インストール済みランチャー{{path}}がこのforgeバイナリ内蔵のコピーと異なります — 上書きはしません。比較して意図的に再インストールしてください(他{{more_count}}件)",
+      "ok": "インストール済みランチャー{{count}}件が内蔵コピーと一致"
     },
     "radiance_host_prereqs": {
       "catalog_error": "Radianceビルドを調べるためのカタログを読み取れません: {{error}}",
       "problem": "Radianceのホスト前提条件を満たしていません: {{first}}(他{{more_count}}件)",
       "unverified": "Radianceのホスト前提条件で失敗はありません。{{count}}件は確認できませんでした: {{items}}",
       "ok": "Radianceのホスト前提条件を満たしています(cwsr_enable、起動環境パス、プラグインディレクトリの権限)"
+    },
+    "radiance_artifacts": {
+      "catalog_error": "Radianceの重みファイルを調べるためのカタログを読み取れません: {{error}}",
+      "problem": "Radianceの重みファイルに問題があります: {{first}}(他{{more_count}}件)",
+      "unverified": "Radianceの重みファイルをすべては確認できませんでした: {{items}}",
+      "not_hashed": "Radianceの重みファイル{{count}}件はカタログどおりのサイズで存在しますが、radiance_artifact_hash(ファイル全体を読み込みます)を実行するまでリビジョンは不明です",
+      "ok": "Radianceの重みファイル{{count}}件は、カタログどおりに存在し、サイズとハッシュも一致しています。置き換え済みのリビジョンはありません"
+    },
+    "duplex_readiness": {
+      "read_error": "デュプレックスエンジンを確認するための情報を読み取れません: {{error}}",
+      "problem": "デュプレックスのセッションを開始できません: {{first}}(他{{more_count}}件)",
+      "unverified": "デュプレックスのロードを妨げるものは見つかりませんでした。{{count}}件は確認できませんでした: {{items}}",
+      "ok": "デュプレックスエンジン{{count}}件({{names}})はオンデマンドでロードできます。設定、ビルド、重み、トランスポートが揃っています"
+    },
+    "radiance2_launch": {
+      "problem": "Radiance 2.xの起動に問題があります: {{first}}(他{{more_count}}件)",
+      "unverified": "Radiance 2.xの起動に問題は見つかりませんでした。{{count}}件は確認できませんでした: {{items}}",
+      "ok": "Radiance 2.xの起動行{{rows}}件は変換でき、実行ファイルも問題なく、稼働中の{{compared}}スロットは起動行から生成される設定ファイルをそのまま使っています"
+    },
+    "radiance_rocm": {
+      "catalog_error": "Radianceビルドを調べるためのカタログを読み取れません: {{error}}",
+      "problem": "ROCmツールチェーンのずれ: {{first}}(他{{more_count}}件)",
+      "unverified": "ROCmのずれは見つかりませんでした。{{count}}件は確認できませんでした: {{items}}",
+      "no_root": "どのRadianceビルドも、launch_env(ROCM_PATH、HIP_PATH、またはLD_LIBRARY_PATH内のROCm libエントリ)でもバイナリのRUNPATHでもROCmルートを指定していないため、ホストと比較する基準がありません",
+      "ok": "ROCmルート{{roots}}が存在し、PATHにもリンカー設定にも他のROCmツリーはありません"
     },
     "tailscale_peers": {
       "not_configured": "監視対象のtailscaleピア未設定(smith.tailscale.watch_peersが空)",

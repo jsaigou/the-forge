@@ -49,6 +49,9 @@ type Options struct {
 	// NewDriverFor, when set, is used instead of NewDriver: it builds the driver for the tenant the client asked for (several speech-to-speech
 	// models behind one service). An error is shown to the client as the start failure; a *duplex.Error keeps its code.
 	NewDriverFor func(tenant string) (duplex.DuplexDriver, error)
+	// Engines, when set, backs GET /v1/audio/duplex/engines and POST /v1/audio/duplex/engines/load: the state of the engine behind each tenant and a
+	// load that takes no lease (a consumer asks the user before loading). Nil in the modes with no engine pool; the endpoints then answer 501.
+	Engines EngineControl
 	// NewSafety returns this session's text safety policy. It is called once
 	// per session; nil means safety policy hooks are off.
 	NewSafety func() duplexsafety.Policy
@@ -155,6 +158,8 @@ func New(opts Options) *Server {
 	s.mux.HandleFunc("/healthz", s.handleHealth)
 	s.mux.HandleFunc("/metrics", s.handleMetrics)
 	s.mux.HandleFunc("/v1/audio/duplex/ticket", s.handleTicket)
+	s.mux.HandleFunc("/v1/audio/duplex/engines", s.handleEngines)
+	s.mux.HandleFunc("/v1/audio/duplex/engines/load", s.handleEnginesLoad)
 	s.mux.HandleFunc("/v1/audio/duplex", s.handleDuplex)
 	s.mux.HandleFunc("/", s.handleRoot)
 	return s

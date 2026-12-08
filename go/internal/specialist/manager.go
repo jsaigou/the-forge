@@ -33,6 +33,11 @@ const (
 // failedAnomalyAttempts is how many failed starts in a row raise the OnFailed hook (a Smith anomaly), once per streak.
 const failedAnomalyAttempts = 3
 
+// defaultAutoUnloadIdle is how long an on-demand member must be idle before the supervisor unloads it with nothing waiting for the memory.
+// It is deliberately longer than the demand-driven IdleUnload (180 s, shared with the LLM slots): a member recently used is kept warm, while a
+// genuinely abandoned one gives its memory back instead of sitting resident for days.
+const defaultAutoUnloadIdle = 5 * time.Minute
+
 // backoffSchedule is the always-on restart delay after the Nth consecutive failure; the last entry repeats (ADR-0022 decision 3).
 var backoffSchedule = []time.Duration{10 * time.Second, 30 * time.Second, 2 * time.Minute, 5 * time.Minute}
 
@@ -94,13 +99,19 @@ type Deps struct {
 	EnvDir string // testuser-writable, e.g. /var/lib/forge/pool; one <slot>.env per slot
 	// ModelRoots are the directories model files may live under. Nil = none allowed.
 	ModelRoots func() []string
+	// VetProgram is the catalog's build guard, asked at every load about an engine that names its program by path and about a pooled catalog
+	// config's llama-server (build roots may have changed since either was saved). Nil = not asked.
+	VetProgram ProgramVet
 	// Health probes GET http://127.0.0.1:port/path. Nil = a real HTTP probe.
 	Health func(ctx context.Context, port int, path string) error
 	// FreeBytes reports free GPU memory for the fit gate. Nil = no fit gate (the launcher's own OOM handling remains).
 	FreeBytes func() int64
 	// IdleUnload is how long an on-demand member must be idle before it may be evicted. Nil = 180 s, like the LLM slots.
 	IdleUnload func() time.Duration
-	Now        func() time.Time
+	// AutoUnloadIdle is how long an on-demand member must be idle before the supervisor unloads it on its own, with no load waiting for the
+	// memory. Nil = 5 minutes. Zero or negative disables the automatic sweep (demand-driven eviction behind IdleUnload still applies).
+	AutoUnloadIdle func() time.Duration
+	Now            func() time.Time
 	// Sleep waits d or until ctx ends. Nil = a real sleep. Tests make it instant.
 	Sleep func(ctx context.Context, d time.Duration)
 	Logf  func(format string, args ...any)
@@ -145,6 +156,12 @@ type Manager struct {
 	slots map[string]*slotRec
 	// leases are the requests (any function) currently using an engine (speech.go); guarded by mu.
 	leases map[string]*speechLease
+	// duplexLoadErr is the last failure of a background duplex load (LoadDuplex), by engine name; cleared when a load starts or succeeds. Guarded by mu.
+	duplexLoadErr map[string]string
+	// duplexStarting marks an engine whose background load LoadDuplex has claimed and not yet finished, by engine name. It is set under mu BEFORE the
+	// goroutine starts, so a second LoadDuplex that arrives while Ensure is still probing ports (long before Ensure records StateStarting) finds the
+	// claim, reports the engine as loading and does not report a start of its own. Cleared, with the failure if any, when the goroutine ends. Guarded by mu.
+	duplexStarting map[string]bool
 }
 
 // New builds a Manager.
@@ -170,6 +187,9 @@ func New(d Deps) (*Manager, error) {
 	}
 	if d.IdleUnload == nil {
 		d.IdleUnload = func() time.Duration { return 180 * time.Second }
+	}
+	if d.AutoUnloadIdle == nil {
+		d.AutoUnloadIdle = func() time.Duration { return defaultAutoUnloadIdle }
 	}
 	if d.ModelRoots == nil {
 		d.ModelRoots = func() []string { return nil }
@@ -202,7 +222,7 @@ func New(d Deps) (*Manager, error) {
 			}
 		}
 	}
-	return &Manager{d: d, slots: map[string]*slotRec{}, leases: map[string]*speechLease{}}, nil
+	return &Manager{d: d, slots: map[string]*slotRec{}, leases: map[string]*speechLease{}, duplexLoadErr: map[string]string{}, duplexStarting: map[string]bool{}}, nil
 }
 
 func httpHealth(ctx context.Context, port int, path string) error {
@@ -290,6 +310,81 @@ func (m *Manager) occupantsByName(ctx context.Context) map[string]store.Occupant
 		out[o.Name] = o
 	}
 	return out
+}
+
+// Reclaimable lists the slots whose on-demand member may be unloaded to make room for a model load, using the same idle period as the LLM slots
+// (Deps.IdleUnload): running, idle past that threshold, no request in flight, and no lease held — the same rule place() applies when another
+// specialist needs the bay, least recently used first. The LLM fit gate offers these as recovery when it cannot otherwise free enough memory;
+// the scheduler executes the unload and the member reloads on its next request.
+func (m *Manager) Reclaimable(ctx context.Context) []string {
+	return m.reclaimable(ctx, m.d.IdleUnload())
+}
+
+// reclaimable is the single rule behind demand-driven (Reclaimable, IdleUnload) and automatic (autoUnloadIdle, AutoUnloadIdle) eviction.
+func (m *Manager) reclaimable(ctx context.Context, idle time.Duration) []string {
+	occ := m.occupantsByName(ctx)
+	cfg := m.d.Cfg()
+	now := m.d.Now()
+	type cand struct {
+		slot  string
+		last  time.Time
+		port  int
+		probe bool
+	}
+	m.mu.Lock()
+	var cands []cand
+	for _, s := range m.slotNames() {
+		r := m.rec(s)
+		g, known := occ[r.occupant]
+		if r.state != StateRunning || !known || g.Policy != store.PolicyOnDemand {
+			continue
+		}
+		if now.Sub(r.lastUse) < idle || m.leaseCountLocked(s) != 0 {
+			continue
+		}
+		// Only catalog-config members expose requests_processing; the other kinds are protected by their lease instead (speech requests take one).
+		cands = append(cands, cand{slot: s, last: r.lastUse, port: cfg.SpecialistSlots[s].Port, probe: g.Kind == KindCatalogConfig})
+	}
+	m.mu.Unlock()
+	// Network probes outside the lock, and only for members that already passed the clock + lease test.
+	kept := cands[:0]
+	for _, c := range cands {
+		if c.probe && m.d.Busy(ctx, c.port) {
+			continue
+		}
+		kept = append(kept, c)
+	}
+	sort.Slice(kept, func(i, j int) bool {
+		if !kept[i].last.Equal(kept[j].last) {
+			return kept[i].last.Before(kept[j].last)
+		}
+		return kept[i].slot < kept[j].slot
+	})
+	out := make([]string, 0, len(kept))
+	for _, c := range kept {
+		out = append(out, c.slot)
+	}
+	return out
+}
+
+// autoUnloadIdle is the supervisor's background sweep: an on-demand member idle past AutoUnloadIdle and with nothing using it goes back to being
+// unloaded, so a forgotten engine does not sit on tens of GiB for days. Demand-driven eviction (Reclaimable) uses the shorter IdleUnload window
+// instead, because there the memory is needed now. A member with a request in flight, a lease, or a stop already in progress is left alone.
+func (m *Manager) autoUnloadIdle(ctx context.Context) {
+	idle := m.d.AutoUnloadIdle()
+	if idle <= 0 {
+		return
+	}
+	for _, slot := range m.reclaimable(ctx, idle) {
+		if ctx.Err() != nil {
+			return
+		}
+		if err := m.Unload(ctx, slot); err != nil {
+			m.logf("auto-unload of idle %s: %v", slot, err)
+			continue
+		}
+		m.logf("auto-unloaded idle member from %s (idle past %s with no request or lease)", slot, idle)
+	}
 }
 
 // Touch records a request served by slot (the on-demand idle clock).
@@ -402,21 +497,9 @@ func (m *Manager) Ensure(ctx context.Context, name string) (SlotState, error) {
 			m.mu.Unlock()
 			return SlotState{}, perr
 		}
-		// An always-on member going into its own home slot needs no free memory: its declared memory is already outside the model budget, loaded or
-		// not (ADR-0027), so checking it against that budget would count it twice. The supervisor starts it without this check too.
-		if m.d.FreeBytes != nil && (o.Policy != store.PolicyAlwaysOn || slot != o.HomeSlot) {
-			credit := int64(0)
-			if victim != "" {
-				credit = m.slots[slot].memory
-			}
-			need := o.MemoryBytes
-			if need == 0 && o.Kind == KindCatalogConfig && m.d.Catalog != nil {
-				need = m.d.Catalog.EstimateBytes(ctx, o.Params["config"]) // not registered with an estimate: use the catalog's
-			}
-			if free >= 0 && need > 0 && need > free+credit {
-				m.mu.Unlock()
-				return SlotState{}, &UnavailableError{Occupant: name, Reason: fmt.Sprintf("not enough GPU memory (needs about %d MiB, %d MiB free)", need>>20, (free+credit)>>20)}
-			}
+		if ferr := m.fitError(ctx, o, slot, victim, free); ferr != nil {
+			m.mu.Unlock()
+			return SlotState{}, ferr
 		}
 		r := m.rec(slot)
 		prev := r.occupant
@@ -440,6 +523,43 @@ func (m *Manager) Ensure(ctx context.Context, name string) (SlotState, error) {
 		}
 		return m.stateOf(ctx, slot), nil
 	}
+}
+
+// fitError is the memory gate of a placement (caller holds m.mu): nil when o fits in slot, an *UnavailableError saying how much it needs when it does not.
+// free is the free GPU memory read before the lock was taken, or -1 when it was not read. Ensure and the duplex dry run (duplexadmin.go) share it, so the
+// answer to "could this load?" is the same rule the load applies.
+func (m *Manager) fitError(ctx context.Context, o store.Occupant, slot, victim string, free int64) error {
+	if m.skipFit(o, slot) {
+		return nil
+	}
+	need := o.MemoryBytes
+	if need == 0 && o.Kind == KindCatalogConfig && m.d.Catalog != nil {
+		need = m.d.Catalog.EstimateBytes(ctx, o.Params["config"]) // not registered with an estimate: use the catalog's
+	}
+	return m.fitNeed(o, slot, victim, free, need)
+}
+
+// skipFit reports whether the memory gate does not apply: there is no probe, or an always-on member is going into its own home slot, whose declared
+// memory is already outside the model budget, loaded or not (ADR-0027), so checking it against that budget would count it twice. The supervisor
+// starts it without this check too.
+func (m *Manager) skipFit(o store.Occupant, slot string) bool {
+	return m.d.FreeBytes == nil || (o.Policy == store.PolicyAlwaysOn && slot == o.HomeSlot)
+}
+
+// fitNeed is the memory gate with the needed bytes already known, so a caller that holds m.mu (the duplex status read) can pass an estimate it read
+// beforehand instead of asking the catalog under the lock.
+func (m *Manager) fitNeed(o store.Occupant, slot, victim string, free, need int64) error {
+	if m.skipFit(o, slot) {
+		return nil
+	}
+	credit := int64(0)
+	if victim != "" {
+		credit = m.slots[slot].memory
+	}
+	if free >= 0 && need > 0 && need > free+credit {
+		return &UnavailableError{Occupant: o.Name, Reason: fmt.Sprintf("not enough GPU memory (needs about %d MiB, %d MiB free)", need>>20, (free+credit)>>20)}
+	}
+	return nil
 }
 
 func (m *Manager) stateOf(ctx context.Context, slot string) SlotState {
@@ -557,6 +677,11 @@ func (m *Manager) start(ctx context.Context, slot string, o store.Occupant) erro
 		if err := ValidateLaunchSpec(spec, m.d.ModelRoots()); err != nil {
 			return fmt.Errorf("catalog config %q cannot run in the pool: %w", o.Params["config"], err)
 		}
+		if !spec.Row && m.d.VetProgram != nil {
+			if reason := m.d.VetProgram(ctx, spec.Bin); reason != "" {
+				return fmt.Errorf("catalog config %q cannot run in the pool: its llama-server %s", o.Params["config"], reason)
+			}
+		}
 		env, argsFile = RenderCatalogEnv(o, slot, sc.Port, spec), RenderCatalogArgs(spec)
 		if spec.Row {
 			if m.d.SlotLaunches == nil {
@@ -571,6 +696,9 @@ func (m *Manager) start(ctx context.Context, slot string, o store.Occupant) erro
 			row = &r
 		}
 	} else {
+		if err := vetProgram(ctx, m.d.VetProgram, o); err != nil {
+			return fmt.Errorf("occupant %q: %w", o.Name, err)
+		}
 		var err error
 		if env, err = RenderEnv(o, slot, sc.Port, m.d.ModelRoots()); err != nil {
 			return err
@@ -710,6 +838,9 @@ func (m *Manager) finish(slot, name string, o store.Occupant, err error) {
 	if err == nil {
 		r.state, r.err, r.attempts, r.alerted = StateRunning, "", 0, false
 		r.loadedAt, r.lastUse, r.memory = now, now, o.MemoryBytes
+		// A load that succeeded (by any route: a background load, a session resolve, the supervisor) ends the story of an earlier failed one; left in
+		// place it would show as a stale failure the next time the engine is stopped.
+		delete(m.duplexLoadErr, name)
 		m.logf("%s running in %s", name, slot)
 		return
 	}

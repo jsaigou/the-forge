@@ -79,7 +79,7 @@
     "voice": {
       "speech_services": {
         "heading": "Speech services",
-        "p1": "Settings → Voice & Speech's <b>Speech services</b> card starts and stops STT, Embedding, and Aligner independently. A blank/\"Not configured\" chip means the service genuinely has no dedicated resident unit on this host, not a loading glitch."
+        "p1": "Settings → Voice & Speech's <b>Speech services</b> card starts and stops STT, Embedding, and Aligner independently. Each runs as an engine in a dedicated slot, and the card controls the function's default engine. \"Not configured\" means no default engine is set, which is normal for an engine that is On demand."
       },
       "voice_engines": {
         "heading": "Speech engines",
@@ -108,10 +108,6 @@
       "getting_a_key": {
         "heading": "Getting a key",
         "p1": "Settings → Security → API keys mints a bearer key for a machine consumer; pick kind <code>router</code> for an a0 consumer (OpenCode, LibreChat, a custom client) and give it a name. The token is shown once, at creation time; copy it immediately, since the server never echoes it back afterward. Revoke a key from the same list. Use the model names shown on the Models page as the wire model name in requests."
-      },
-      "mcp": {
-        "heading": "MCP",
-        "p1": "A separate MCP server exposes scheduler control (status, load, evict) as tools for an agent that needs to manage its own inference resources rather than just call them. Mint an MCP-kind key the same way, from Settings → Security → API keys, kind <code>mcp</code>."
       }
     },
     "security": {

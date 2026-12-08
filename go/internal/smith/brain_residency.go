@@ -29,7 +29,7 @@ import (
 // Neither path ever targets a specific slot — sched.EnsureRequest.TargetSlot
 // is always "" here, so the scheduler picks any free slot per its own
 // placement policy (never evicts a busy/reserved slot), exactly like every
-// other EnsureLoaded caller (a0's on-demand path, MCP's ensure_loaded tool).
+// other EnsureLoaded caller (a0's on-demand path).
 
 // brainLoadTimeout bounds one on-demand load attempt — deliberately shorter
 // than sched's own 150s default (core.go's DefaultTimeout) so a slow/failed
@@ -73,38 +73,93 @@ type BrainResidencyStatus struct {
 // the reasoning tier: decideTier's on-demand path and
 // maybeEnsureBrainResident's periodic path.
 //
-// A no-op (single Brain() read, no load attempt, nothing recorded) unless
-// the brain is genuinely a local Config that's just not currently loaded —
-// smith.model unset, unresolvable, or a remote offering all pass through
-// unchanged, since there is nothing for EnsureLoaded to do.
+// A no-op (single Brain() read, no load attempt, nothing recorded) when
+// brainLoadCandidates has nothing to offer: the resolution is already the best
+// one available, or there is no local config to load.
+//
+// With a brain chain this is where its priority order is applied: a candidate
+// that cannot be loaded gives way to the next, and when none loads the current
+// resolution stands.
 func (s *Smith) ensureBrainLoaded(ctx context.Context) BrainResolution {
 	br := s.Brain(ctx)
-	if br.Resolution != BrainDeterministicOnly || s.d.Sched == nil || s.d.Catalog == nil {
-		return br
+	for _, model := range s.brainLoadCandidates(ctx, br) {
+		if loaded, ok := s.loadBrain(ctx, model); ok {
+			return loaded
+		}
 	}
-	// S5: the load target is chain[0] when a brain chain is provisioned,
-	// else smith.model — same effective-model rule Brain() uses.
-	model := s.settingModel(ctx)
-	if chain := s.BrainChain(ctx); len(chain) > 0 {
-		model = chain[0]
-	}
-	if model == "" {
-		return br
-	}
-	cfg, err := s.d.Catalog.ConfigByName(ctx, model)
-	if err != nil || cfg.ID == 0 {
-		return br // not a local config at all — nothing this path can load
-	}
+	return br
+}
 
+// brainLoadCandidates lists, best first, the local configs worth loading given
+// the current resolution br.
+//
+// Without a chain that is smith.model, when it is not resident. With a chain,
+// it is every member ranked above br that is not loaded; each one except the
+// last must fit without evicting anything, so a large preferred brain is used
+// only when there is free memory for it, and the last member is the fallback
+// the scheduler places by its normal policy. A member that is loaded but was
+// passed over (busy) is left alone.
+func (s *Smith) brainLoadCandidates(ctx context.Context, br BrainResolution) []string {
+	if s.d.Sched == nil || s.d.Catalog == nil {
+		return nil
+	}
+	chain := s.activeBrainChain(ctx)
+	ranked := chain
+	if len(chain) == 0 {
+		if br.Resolution != BrainDeterministicOnly {
+			return nil
+		}
+		ranked = []string{s.settingModel(ctx)}
+	}
+	loaded := map[string]bool{}
+	for _, mode := range s.d.Sched.Status().Slots {
+		loaded[mode] = true
+	}
+	var out []string
+	for i, model := range ranked {
+		if br.Resolution != BrainDeterministicOnly && br.Model == model {
+			break // nothing ranked above what we already have is left
+		}
+		if model == "" || loaded[model] {
+			continue
+		}
+		if cfg, err := s.d.Catalog.ConfigByName(ctx, model); err != nil || cfg.ID == 0 {
+			continue // not a local config at all: nothing this path can load
+		}
+		if i < len(ranked)-1 && !s.fitsWithoutEviction(model) {
+			continue
+		}
+		out = append(out, model)
+	}
+	return out
+}
+
+// fitsWithoutEviction reports whether model can be loaded into memory that is
+// free right now. Unknown counts as no, so the fallback is used. With no
+// Placer wired there is nothing to ask, and the load itself decides.
+func (s *Smith) fitsWithoutEviction(model string) bool {
+	if s.d.Placer == nil {
+		return true
+	}
+	plan, err := s.d.Placer.FitPlan(model)
+	if err != nil {
+		s.logf("brain chain: fit check for %s: %v", model, err)
+		return false
+	}
+	return plan.Fits && len(plan.Evict) == 0 && len(plan.EvictSpecialists) == 0 && !plan.EvictComfyUI
+}
+
+// loadBrain asks the scheduler to load one local config as the brain.
+func (s *Smith) loadBrain(ctx context.Context, model string) (BrainResolution, bool) {
 	lctx, cancel := context.WithTimeout(ctx, brainLoadTimeout)
 	defer cancel()
 	ticket, err := s.d.Sched.EnsureLoaded(lctx, sched.EnsureRequest{
 		Model: model, RequestedBy: "smith", TargetSlot: "", SmallJob: true,
 	})
 	if err != nil {
-		s.logf("ensureBrainLoaded: %v", err)
+		s.logf("ensureBrainLoaded %s: %v", model, err)
 		s.recordBrainResidencyResult(BrainResidencyResult{AttemptedAt: s.d.Now(), Error: err.Error()})
-		return br // graceful: caller falls back to deterministic, same as before this existed
+		return BrainResolution{}, false
 	}
 
 	// Build the resolution directly from the successful ticket rather than
@@ -133,7 +188,7 @@ func (s *Smith) ensureBrainLoaded(ctx context.Context) BrainResolution {
 	if ticket.TargetSlot != "" {
 		s.markSlotActivity(ticket.TargetSlot)
 	}
-	return fresh
+	return fresh, true
 }
 
 // maybeEnsureBrainResident runs on scheduleLoop's 1-minute tick, mirroring

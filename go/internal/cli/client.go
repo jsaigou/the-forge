@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -114,21 +115,42 @@ func (c *Client) do(method, path string, body any) ([]byte, error) {
 // here, same posture as web/src/lib/api.ts's apiErrorMessage), falling back
 // to the body's own (always-English) `error` field, and finally to the raw
 // truncated body when it isn't valid JSON at all (a proxy error page, a
-// panic dump, etc.) — never showing an empty message.
+// panic dump, etc.) — never showing an empty message. A validation failure's
+// per-field messages are appended: "name: is required; model_id: does not exist".
 func apiErrorMessage(data []byte) string {
 	var body struct {
-		Error  string         `json:"error"`
-		Code   string         `json:"code"`
-		Params map[string]any `json:"params"`
+		Error  string            `json:"error"`
+		Code   string            `json:"code"`
+		Params map[string]any    `json:"params"`
+		Fields map[string]string `json:"fields"`
 	}
 	if err := json.Unmarshal(data, &body); err == nil {
+		msg := ""
 		if body.Code != "" {
 			if key := "errors." + body.Code; i18n.Exists(key) {
-				return i18n.TParams(key, body.Params)
+				msg = i18n.TParams(key, body.Params)
 			}
 		}
-		if body.Error != "" {
-			return body.Error
+		if msg == "" && body.Error != "" {
+			msg = body.Error
+		}
+		if len(body.Fields) > 0 {
+			keys := make([]string, 0, len(body.Fields))
+			for k := range body.Fields {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			parts := make([]string, 0, len(keys))
+			for _, k := range keys {
+				parts = append(parts, k+": "+body.Fields[k])
+			}
+			if msg != "" {
+				return msg + " (" + strings.Join(parts, "; ") + ")"
+			}
+			return strings.Join(parts, "; ")
+		}
+		if msg != "" {
+			return msg
 		}
 	}
 	msg := strings.TrimSpace(string(data))
@@ -150,6 +172,18 @@ func (c *Client) GetJSON(path string, v any) error {
 // PostJSON posts and decodes the response into v (may be nil).
 func (c *Client) PostJSON(path string, body, v any) error {
 	data, err := c.do(http.MethodPost, path, body)
+	if err != nil {
+		return err
+	}
+	if v != nil && len(data) > 0 {
+		return json.Unmarshal(data, v)
+	}
+	return nil
+}
+
+// PutJSON puts and decodes the response into v (may be nil).
+func (c *Client) PutJSON(path string, body, v any) error {
+	data, err := c.do(http.MethodPut, path, body)
 	if err != nil {
 		return err
 	}

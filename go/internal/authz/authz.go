@@ -44,8 +44,13 @@ type KeyKind string
 const (
 	KindForge   KeyKind = "forge"   // dashboard API
 	KindRouter  KeyKind = "router"  // a0
-	KindMCP     KeyKind = "mcp"     // MCP server
+	// KindMCP is RETIRED: the MCP server was removed on 2026-12-03. Old rows of this kind still exist (and the api_keys CHECK constraint still
+	// allows the kind) so they can be listed and revoked, but no key of this kind is minted and no token of this kind authenticates anywhere.
+	KindMCP KeyKind = "mcp"
 )
+
+// ErrMCPRetired is returned when something tries to mint an MCP key.
+var ErrMCPRetired = errors.New("authz: MCP keys are retired: the MCP server was removed on 2026-12-03 (use a router key for a0, or a forge key for the dashboard API)")
 
 // Identity is the authenticated caller, produced by session-cookie or
 // bearer-token verification.
@@ -133,7 +138,7 @@ func EffectiveRemoteAddr(remoteAddr netip.Addr, xff string) netip.Addr {
 	return parsed
 }
 
-// Authenticator is what httpapi / router / mcp middleware consume (Contract
+// Authenticator is what httpapi / router middleware consume (Contract
 // 2). Phase 3 implements it against the store with Argon2id verification and
 // per-IP rate limiting (10 failed attempts / 60s, both paths).
 type Authenticator interface {
@@ -151,7 +156,7 @@ type Authenticator interface {
 
 // LoginService is the account-creation/session-establishment surface for
 // the server-rendered POST /login and POST /setup handlers (httpapi). Kept
-// separate from Authenticator because router/mcp only ever verify an
+// separate from Authenticator because the router only ever verifies an
 // existing session/bearer — they never create accounts or sessions, so
 // their fakes shouldn't need to grow these methods too.
 type LoginService interface {

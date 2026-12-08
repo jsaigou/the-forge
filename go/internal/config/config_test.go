@@ -204,6 +204,29 @@ func TestResolveModelPath(t *testing.T) {
 	}
 }
 
+// TestLoadFromStoreIgnoresRemovedMCPListen: the MCP server was removed on 2026-12-03, but ForgeHost's stored infra.server still carries
+// "mcp_listen": ":8095". The loader must keep starting with that stale field present (it is ignored, not an error) and must keep
+// the server fields that sit beside it.
+func TestLoadFromStoreIgnoresRemovedMCPListen(t *testing.T) {
+	db, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	defer db.Close()
+	ctx := context.Background()
+	stale := []byte(`{"listen":"127.0.0.1:5000","router_listen":":8085","mcp_listen":":8095"}`)
+	if err := db.Settings().Set(ctx, "infra.server", stale); err != nil {
+		t.Fatalf("Settings.Set: %v", err)
+	}
+	cfg, err := LoadFromStore(ctx, db)
+	if err != nil {
+		t.Fatalf("LoadFromStore with a stale mcp_listen: %v", err)
+	}
+	if cfg.Server.Listen != "127.0.0.1:5000" || cfg.Server.RouterListen != ":8085" {
+		t.Errorf("neighbouring server fields lost: %+v", cfg.Server)
+	}
+}
+
 // TestLoadFromStoreEmpty proves LoadFromStore behaves like Parse on an
 // absent TOML document: no infra.* settings keys set, no slots seeded —
 // every field falls back to applyDefaults(), exactly like a bare "[server]"

@@ -330,6 +330,11 @@ func (s *Server) provisionerFor(unit string) *compressorctl.Provisioner {
 }
 
 func (s *Server) handleCompressorRestart(ctx context.Context, w http.ResponseWriter, r *http.Request, row store.ProxyRow) {
+	if compressorctl.Retired() {
+		// C7: nothing may start a compressor unit. Teardown stays open, since it only stops one.
+		writeErrorCode(w, http.StatusGone, "compressor_retired", nil, errCompressorRetired)
+		return
+	}
 	if !row.OrphanedAt.IsZero() {
 		writeErrorCode(w, http.StatusConflict, "proxy_torn_down", nil, "proxy is torn down — link/provision it again before restarting")
 		return

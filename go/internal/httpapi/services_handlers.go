@@ -81,47 +81,11 @@ func (s *Server) handleInfraServices(w http.ResponseWriter, r *http.Request) {
 	// *which* proxy is down rather than only "A0 is degraded somehow".
 	services = append(services, compressorRows...)
 
-	// STT + Embedding (always-on systemd services, declared via [ports]).
-	if cfg != nil {
-		if p, ok := cfg.Ports["stt"]; ok {
-			row := infraService{
-				Name: "STT", Unit: ptrString("forge-stt"),
-				Port: &p, Active: unitActive(snap, "forge-stt"),
-				Kind: "systemd", ModeKey: nil,
-				Logo: serviceVendorLogo(cfg, "STT"),
-			}
-			if b, ok := s.poolBackingFor(r.Context(), fixedInfraFunction["stt"]); ok {
-				row = poolInfraRow("STT", row.Logo, b)
-			}
-			services = append(services, row)
-		}
-		if p, ok := cfg.Ports["embedding"]; ok {
-			row := infraService{
-				Name: "Embedding", Unit: ptrString("forge-embedding"),
-				Port: &p, Active: unitActive(snap, "forge-embedding"),
-				Kind: "systemd", ModeKey: nil,
-				Logo: serviceVendorLogo(cfg, "Embedding"),
-			}
-			if b, ok := s.poolBackingFor(r.Context(), fixedInfraFunction["embedding"]); ok {
-				row = poolInfraRow("Embedding", row.Logo, b)
-			}
-			services = append(services, row)
-		}
-		// Aligner (Qwen3 aligner, pre-existing on ForgeHost, unrelated to slots —
-		// port 8086). Previously a
-		// frontend-hardcoded stub (ServicesBar.tsx's ALIGNER_STUB) because no
-		// backend row ever existed for it.
-		if p, ok := cfg.Ports["aligner"]; ok {
-			row := infraService{
-				Name: "Aligner", Unit: ptrString("forge-aligner"),
-				Port: &p, Active: unitActive(snap, "forge-aligner"),
-				Kind: "systemd", ModeKey: nil,
-				Logo: serviceVendorLogo(cfg, "Aligner"),
-			}
-			if b, ok := s.poolBackingFor(r.Context(), fixedInfraFunction["aligner"]); ok {
-				row = poolInfraRow("Aligner", row.Logo, b)
-			}
-			services = append(services, row)
+	// STT, Embedding and Aligner are specialist-pool functions (ADR-0022): a row exists only while a pool member is the function's
+	// default, and follows that member's slot. There is no standalone unit behind them.
+	for _, f := range []struct{ label, name string }{{"STT", "stt"}, {"Embedding", "embedding"}, {"Aligner", "aligner"}} {
+		if b, ok := s.poolBackingFor(r.Context(), fixedInfraFunction[f.name]); ok {
+			services = append(services, poolInfraRow(f.label, serviceVendorLogo(cfg, f.label), b))
 		}
 	}
 

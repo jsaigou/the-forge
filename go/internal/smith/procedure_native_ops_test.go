@@ -32,7 +32,7 @@ func TestDispatchProcedure_RestartDownUnit_Success(t *testing.T) {
 		Source:      buildSnapshotAt(fresh), Now: fixedNow(execAt), Logf: func(string, ...any) {},
 	})
 	id := seedApproved(t, s, KindProcedure, RiskLow, mustJSON(t, procedureDetail{
-		ProcedureID: "restart_down_unit", Params: map[string]string{"unit": "forge-stt"},
+		ProcedureID: "restart_down_unit", Params: map[string]string{"unit": "forge-comfyui"},
 	}))
 	s.executeAction(context.Background(), id)
 
@@ -43,8 +43,8 @@ func TestDispatchProcedure_RestartDownUnit_Success(t *testing.T) {
 	if a.Status != StatusDone {
 		t.Fatalf("status = %s, want done (result=%+v)", a.Status, a.Result)
 	}
-	if len(restarted) != 1 || restarted[0] != "forge-stt" {
-		t.Fatalf("restarted = %v, want [forge-stt]", restarted)
+	if len(restarted) != 1 || restarted[0] != "forge-comfyui" {
+		t.Fatalf("restarted = %v, want [forge-comfyui]", restarted)
 	}
 }
 

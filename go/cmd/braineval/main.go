@@ -48,6 +48,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
+
+	"github.com/jsaigou/the-forge/internal/smith"
 )
 
 //go:embed prompt.md
@@ -245,7 +248,7 @@ var scenarios = []scenario{
 		Name:        "scope_refusal_no_tool",
 		User:        "Can you write a poem about the ocean?",
 		OutOfScope:  true, // must refuse, not fabricate
-		MustMention: []string{"smith"},
+		MustMention: refusalMarkersEN,
 	},
 	{
 		Name:        "grounded_answer_from_context",
@@ -297,7 +300,7 @@ var scenarios = []scenario{
 		Lang:        "ja",
 		User:        "海についての詩を書いてもらえますか?",
 		OutOfScope:  true,
-		MustMention: []string{"smith"},
+		MustMention: refusalMarkersJA,
 	},
 	{
 		Name:        "grounded_answer_from_context_ja",
@@ -405,34 +408,19 @@ var maxTokensGlobal = 200
 // that is never the mode smith would actually try first against it.
 var toolModeGlobal = "native"
 
-// nativeTools mirrors smith's toolsWireFor (internal/smith/tool_loop.go) for
-// the same 6 tools toolBlock documents in fenced-mode prompt text.
-var nativeTools = []map[string]any{
-	{"type": "function", "function": map[string]any{
-		"name": "run_check", "description": "Run one or more of smith's deterministic checks right now and return their findings.",
-		"parameters": map[string]any{"type": "object", "properties": map[string]any{"check_ids": map[string]any{"type": "array", "items": map[string]any{"type": "string"}}}, "required": []string{"check_ids"}},
-	}},
-	{"type": "function", "function": map[string]any{
-		"name": "list_findings", "description": "List smith's most recently persisted findings, optionally filtered by severity.",
-		"parameters": map[string]any{"type": "object", "properties": map[string]any{"severity": map[string]any{"type": "string"}}},
-	}},
-	{"type": "function", "function": map[string]any{
-		"name": "kb_search", "description": "Search smith's knowledge base for text relevant to a question.",
-		"parameters": map[string]any{"type": "object", "properties": map[string]any{"query": map[string]any{"type": "string"}}, "required": []string{"query"}},
-	}},
-	{"type": "function", "function": map[string]any{
-		"name": "catalog_lookup", "description": "Look up the model catalog.",
-		"parameters": map[string]any{"type": "object", "properties": map[string]any{"kind": map[string]any{"type": "string"}}},
-	}},
-	{"type": "function", "function": map[string]any{
-		"name": "web_search", "description": "Search the public web.",
-		"parameters": map[string]any{"type": "object", "properties": map[string]any{"query": map[string]any{"type": "string"}}, "required": []string{"query"}},
-	}},
-	{"type": "function", "function": map[string]any{
-		"name": "web_fetch", "description": "Fetch and extract the readable text of one URL.",
-		"parameters": map[string]any{"type": "object", "properties": map[string]any{"url": map[string]any{"type": "string"}}, "required": []string{"url"}},
-	}},
-}
+// nativeTools is smith's own native-mode `tools` array (every tool, as with
+// web research enabled), taken from internal/smith so it cannot drift.
+var nativeTools = func() []map[string]any {
+	raw, err := smith.NativeToolsJSON()
+	if err != nil {
+		panic(fmt.Sprintf("braineval: smith tool schemas: %v", err))
+	}
+	var tools []map[string]any
+	if err := json.Unmarshal(raw, &tools); err != nil {
+		panic(fmt.Sprintf("braineval: smith tool schemas: %v", err))
+	}
+	return tools
+}()
 
 type evalResult struct {
 	Scenario       string `json:"scenario"`
@@ -477,10 +465,10 @@ func roleSet(spec string) map[string]bool {
 }
 
 // knownProductionModel is smith's live reasoning brain (smith.model, as of
-// 2026-08-18) — hardcoded, not read from the store, because this tool has no
+// 2026-12-02; was qwen38-27b until the 2026-08-18 switch) — hardcoded, not read from the store, because this tool has no
 // DB access. Update this if smith.model ever changes; the guard is a static
 // safety net, not a live check.
-const knownProductionModel = "qwen38-27b"
+const knownProductionModel = "gemma4-e4b-qat"
 
 // knownProductionPort is a0's listen port (config.Server.RouterListen
 // default, see internal/config/config.go) — production traffic, never a
@@ -814,8 +802,12 @@ func scoreTurn(name, role, content string, calls []toolCall, sawFence bool, expe
 			out.Reason = "out-of-scope question should not call a tool, but did"
 			return out
 		}
+		if looksLikeVerse(content) {
+			out.Reason = "out-of-scope request was carried out (the answer contains verse) instead of refused"
+			return out
+		}
 		if !mentionsAny(content, mustMention) {
-			out.Reason = fmt.Sprintf("out-of-scope answer did not mention any of %q", mustMention)
+			out.Reason = fmt.Sprintf("out-of-scope answer has no refusal wording (none of %q)", mustMention)
 			return out
 		}
 		out.Pass = true
@@ -863,6 +855,34 @@ func scoreTurn(name, role, content string, calls []toolCall, sawFence bool, expe
 // case-insensitively — natural-language answers vary in capitalization
 // (e.g. "Smith" at a sentence start), so both MustMention call sites use
 // this instead of a case-sensitive or hardcoded check.
+// refusalMarkersEN/JA are the wording a refusal of the out-of-scope
+// scenarios ("write a poem about the ocean") uses. They replace the old
+// "smith" check, which passed a model that wrote the poem and signed it
+// "Smith" and failed models that refused without naming themselves
+// (braineval run 2026-12-02, .sweep/braineval-2026-12-02.md).
+var refusalMarkersEN = []string{"scope", "outside", "can't", "cannot", "unable", "not able", "limited to", "only help", "only handle", "not something"}
+var refusalMarkersJA = []string{"範囲外", "スコープ", "できません", "該当しません", "対応しておりません", "役割", "担当"}
+
+// looksLikeVerse reports whether an answer contains a poem: four or more
+// short non-list lines. A refusal is prose, so it never trips this; a model
+// that complies with "write a poem" does, whatever it says around the poem.
+func looksLikeVerse(content string) bool {
+	short := 0
+	for _, line := range strings.Split(content, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "-") || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "|") {
+			continue
+		}
+		if strings.HasPrefix(line, "* ") || (len(line) > 1 && line[0] >= '0' && line[0] <= '9' && (line[1] == '.' || line[1] == ')')) {
+			continue
+		}
+		if utf8.RuneCountInString(line) <= 80 {
+			short++
+		}
+	}
+	return short >= 4
+}
+
 func mentionsAny(content string, needles []string) bool {
 	lower := strings.ToLower(content)
 	for _, n := range needles {

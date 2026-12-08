@@ -43,7 +43,8 @@ type Metadata struct {
 	// aren't present in the file (llama-model.cpp:1329-1333).
 	EmbeddingLength int
 	// HeadCount is <arch>.attention.head_count (n_head, the query head
-	// count — distinct from HeadCountKV).
+	// count — distinct from HeadCountKV). When the file stores it per layer,
+	// this is the largest entry (the attention layers' count).
 	HeadCount int
 	// HeadCountKV is <arch>.attention.head_count_kv, normalized to one entry
 	// per layer: a scalar in the GGUF broadcasts to len==BlockCount here; a
@@ -253,11 +254,19 @@ func readAll(r *bufio.Reader, fileSize int64) (Metadata, error) {
 			}
 			stageFor(strings.TrimSuffix(key, ".attention.head_count_kv")).headCountKV = vals
 		case strings.HasSuffix(key, ".attention.head_count"):
-			u, err := readTypedUint(r, vt)
+			// A scalar in most files; a per-layer array in models that mix
+			// attention with other layer kinds (Inkling 2: 0 on its
+			// convolution layers). Keep the attention layers' value, the
+			// largest entry: it is what the head_dim fallback divides by.
+			vals, err := readUintOrArray(r, vt, fileSize)
 			if err != nil {
 				return md, fmt.Errorf("kv %q: %w", key, err)
 			}
-			stageFor(strings.TrimSuffix(key, ".attention.head_count")).headCount = int(u)
+			n := 0
+			for _, v := range vals {
+				n = max(n, v)
+			}
+			stageFor(strings.TrimSuffix(key, ".attention.head_count")).headCount = n
 		case strings.HasSuffix(key, ".attention.key_length_swa"):
 			u, err := readTypedUint(r, vt)
 			if err != nil {

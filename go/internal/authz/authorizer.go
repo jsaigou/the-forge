@@ -279,12 +279,29 @@ func (a *Authorizer) verifyBearer(ctx context.Context, ip, token string, want Ke
 		// A router token must not open the dashboard (Contract 2).
 		return Identity{}, ErrUnauthenticated
 	}
+	if kind == KindMCP {
+		// Retired 2026-12-03: an sk-mcp- token authenticates nowhere, even if its row is still in the store and unrevoked, and even if some
+		// future caller asked for KindMCP. The rows are kept only so they can be listed and revoked.
+		return Identity{}, ErrUnauthenticated
+	}
 	k, err := a.st.Keys().Get(ctx, keyid)
 	if errors.Is(err, store.ErrNotFound) {
 		return Identity{}, ErrUnauthenticated
 	}
 	if err != nil {
 		return Identity{}, err
+	}
+	// The token's prefix names the kind the CALLER claims; the stored row is the trustworthy half. The secret hash does not depend on the prefix, so
+	// a live router row presented as sk-forge-<keyid>-<secret> would otherwise verify and yield a role-less forge identity that reaches every
+	// authenticated-only reader, and a scoped forge row presented as sk-router- would open a0 (security review 2026-12-08, finding 1). Legacy
+	// "foundry" rows are forge keys (ParseToken normalises the sk-foundry- prefix the same way). A retired mcp row never equals a kind that got
+	// past the checks above, so it is refused here too. The refusal is the same ErrUnauthenticated as a wrong secret, and happens before the hash.
+	rowKind := KeyKind(k.Kind)
+	if rowKind == "foundry" {
+		rowKind = KindForge
+	}
+	if rowKind != kind {
+		return Identity{}, ErrUnauthenticated
 	}
 	if !k.RevokedAt.IsZero() {
 		return Identity{}, ErrUnauthenticated
@@ -318,7 +335,7 @@ func (a *Authorizer) verifyBearer(ctx context.Context, ip, token string, want Ke
 // keys and must be empty otherwise. Any existing active key of the same
 // kind+name is revoked first (V4 mint semantics: one key per consumer name).
 // boundIP == "" mints an unbound key (verifies from any IP — the default for
-// router/MCP keys); expiresAt.IsZero() mints a key that never expires
+// router keys); expiresAt.IsZero() mints a key that never expires
 // (security sprint 3, #34/#36). Callers choose the defaults for their own
 // surface — MintKey itself applies none.
 func (a *Authorizer) MintKey(ctx context.Context, kind KeyKind, name, displayName string, role Role, boundIP string, expiresAt time.Time) (string, error) {
@@ -401,7 +418,9 @@ func (a *Authorizer) mintKey(ctx context.Context, kind KeyKind, name, displayNam
 		if !validRole(role) {
 			return "", fmt.Errorf("authz: mint: forge key requires a valid role")
 		}
-	case KindRouter, KindMCP:
+	case KindMCP:
+		return "", ErrMCPRetired
+	case KindRouter:
 		if role != "" {
 			return "", fmt.Errorf("authz: mint: %s keys carry no role", kind)
 		}

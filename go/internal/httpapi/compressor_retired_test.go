@@ -8,12 +8,14 @@ package httpapi
 // they exercise the production default.
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"strings"
 	"testing"
 
 	"github.com/jsaigou/the-forge/internal/compressorctl"
+	"github.com/jsaigou/the-forge/internal/store"
 )
 
 func TestRetiredProviderLinkDoesNotProvisionUnit(t *testing.T) {
@@ -86,5 +88,24 @@ func TestRetiredConfigDefaultsPassthroughAllTrue(t *testing.T) {
 	}
 	if !got.PassthroughAll || !got.Retired {
 		t.Errorf("passthrough_all=%v retired=%v, want both true when key absent", got.PassthroughAll, got.Retired)
+	}
+}
+
+// Restart was the one route that could still start a retired compressor. Teardown stays open: it only stops one.
+func TestRetiredProxyRestartGoneTeardownStillStops(t *testing.T) {
+	s, fh, sys := newProvisionedTestServer(t)
+	if err := fh.SaveProxy(context.Background(), store.ProxyRow{Service: "external", Unit: "forge-compress@external", Port: 8791, TargetURL: "https://x", Token: "t"}); err != nil {
+		t.Fatal(err)
+	}
+	w := do(t, s, authedRequest("POST", "/api/v1/compressor/restart", strings.NewReader(`{"service":"external"}`)))
+	if w.Code != 410 || !strings.Contains(w.Body.String(), "compressor_retired") {
+		t.Errorf("restart = %d, want 410 compressor_retired: %s", w.Code, w.Body.String())
+	}
+	if len(sys.started)+len(sys.restarted) != 0 {
+		t.Errorf("a retired compressor was started: started=%v restarted=%v", sys.started, sys.restarted)
+	}
+	w = do(t, s, authedRequest("POST", "/api/v1/compressor/proxy/teardown", strings.NewReader(`{"service":"external"}`)))
+	if w.Code != 200 || len(sys.stopped) != 1 {
+		t.Errorf("teardown = %d, stopped=%v: %s", w.Code, sys.stopped, w.Body.String())
 	}
 }

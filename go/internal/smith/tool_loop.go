@@ -567,6 +567,14 @@ func toolsWireFor(mode string, tools []Tool) []toolWire {
 	return out
 }
 
+// NativeToolsJSON is the `tools` array a native-mode turn sends with every
+// tool enabled, for cmd/braineval: a hand-copied list there drifted (no
+// check_id enum, four tools missing), so models were scored on less than
+// smith really tells them.
+func NativeToolsJSON() ([]byte, error) {
+	return json.Marshal(toolsWireFor(toolModeNative, Tools()))
+}
+
 // ── persistence + SSE ────────────────────────────────────────────────────
 
 // toolCallRecord is one call's outcome inside a round's tool_call message

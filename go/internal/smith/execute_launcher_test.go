@@ -42,6 +42,9 @@ func TestLauncherInstallAllowed_Table(t *testing.T) {
 		{"missing launcher with a real embedded copy", filepath.Join(dir, "start-a1.sh"), true},
 		{"already exists — never overwrite", existing, false},
 		{"no canonical embedded copy for this basename", filepath.Join(dir, "start-nonexistent.sh"), false},
+		// The pool launcher is embedded for drift comparison ONLY; it must never become something install_unit_launcher may write.
+		{"the pool launcher is compared, never restorable", filepath.Join(dir, "start-pool.sh"), false},
+		{"the pool launcher reference file", filepath.Join(dir, "start-pool.sh.reference"), false},
 		{"empty path", "", false},
 		{"relative path", "start-a1.sh", false},
 		{"not directly under forgeLibDir (subdirectory)", filepath.Join(dir, "sub", "start-a1.sh"), false},

@@ -16,7 +16,7 @@ import type { SchedulerJob } from "../lib/types";
 // SchedulerJobs — P3 track (forge/p3sched): the operator surface for
 // cron-style forced model loads. Rendered on the Scheduling page below the
 // reservations calendar; fires go through sched.EnsureLoaded with
-// requested_by="cron:<name>", so they contend with a0/MCP/dashboard loads
+// requested_by="cron:<name>", so they contend with a0/dashboard loads
 // through the same queue. Mutations are admin (create/update/delete/toggle);
 // run-now is operator, like the reservation routes it mirrors.
 const SLOT_OPTIONS = ["a1", "a2", "a3", "a4"];

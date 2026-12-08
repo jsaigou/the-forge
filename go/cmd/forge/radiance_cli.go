@@ -203,7 +203,8 @@ func sameEnv(a, b map[string]string) bool {
 }
 
 // scopedClient returns a client for the local daemon and a function that undoes any credential it created: FORGE_API_KEY when set, otherwise a
-// ten-minute key of the given scope minted in the state database and revoked afterwards.
+// ten-minute key of the given scope minted in the state database and revoked afterwards. An empty scope
+// asks for an unscoped admin key, for a command that needs more than one scope (forge duplex register).
 func scopedClient(dbPath, scope, namePrefix string) (*cli.Client, func(), error) {
 	base := strings.TrimRight(os.Getenv("FORGE_API_URL"), "/")
 	if base == "" {
@@ -218,10 +219,17 @@ func scopedClient(dbPath, scope, namePrefix string) (*cli.Client, func(), error)
 	}
 	auth := authz.New(db)
 	ctx := context.Background()
-	token, err := auth.MintScopedKey(ctx, fmt.Sprintf("%s-%d", namePrefix, time.Now().Unix()), "", authz.RoleAdmin, "", time.Now().Add(10*time.Minute), scope)
+	label := scope
+	var token string
+	if scope == "" {
+		label = "admin"
+		token, err = auth.MintKey(ctx, authz.KindForge, fmt.Sprintf("%s-%d", namePrefix, time.Now().Unix()), "", authz.RoleAdmin, "", time.Now().Add(10*time.Minute))
+	} else {
+		token, err = auth.MintScopedKey(ctx, fmt.Sprintf("%s-%d", namePrefix, time.Now().Unix()), "", authz.RoleAdmin, "", time.Now().Add(10*time.Minute), scope)
+	}
 	if err != nil {
 		db.Close()
-		return nil, nil, fmt.Errorf("mint the short-lived %s key: %w", scope, err)
+		return nil, nil, fmt.Errorf("mint the short-lived %s key: %w", label, err)
 	}
 	_, keyid, _, err := authz.ParseToken(token)
 	if err != nil {

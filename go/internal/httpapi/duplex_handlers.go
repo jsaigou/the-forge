@@ -24,6 +24,23 @@ type DuplexPool interface {
 	ReleaseSpeech(id string) bool // releases any lease; the name is historical
 }
 
+// DuplexAdmin is the part of the pool that lets a consumer read a duplex engine's state and start its load without a lease (talk-studio asks the user
+// before loading). Kept apart from DuplexPool so a pool that only resolves still satisfies DuplexPool.
+type DuplexAdmin interface {
+	DuplexEngines(ctx context.Context) ([]specialist.EngineStatus, error)
+	LoadDuplex(ctx context.Context, name string) (specialist.EngineStatus, error)
+}
+
+func (s *Server) duplexAdmin(w http.ResponseWriter) (DuplexAdmin, bool) {
+	if s.deps.Specialists != nil {
+		if da, ok := s.deps.Specialists.(DuplexAdmin); ok {
+			return da, true
+		}
+	}
+	writeErrorCode(w, http.StatusServiceUnavailable, "not_wired", map[string]any{"resource": "duplex engine pool"}, "the engine pool is not running on this server")
+	return nil, false
+}
+
 func (s *Server) duplexPool(w http.ResponseWriter) (DuplexPool, bool) {
 	if s.deps.Specialists != nil {
 		if dp, ok := s.deps.Specialists.(DuplexPool); ok {

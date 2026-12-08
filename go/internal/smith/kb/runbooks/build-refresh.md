@@ -229,7 +229,7 @@ ssh <deploy-host> '
   chcon -u system_u -r object_r -t bin_t /opt/forge/forge   # THE critical step
   ls -Z /opt/forge/forge        # must show bin_t
   systemctl restart forge-daemon'
-# verify: all three listeners (dashboard :5000, a0 :8085, mcp :8095) + /v1/models count
+# verify: both listeners (dashboard :5000, a0 :8085) + /v1/models count
 ```
 
 Prefer the repo helper `scripts/deploy-forge.sh` which does install +

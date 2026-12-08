@@ -182,6 +182,9 @@ type UnitState struct {
 	ActiveState string
 	// SubState is systemd's SubState (running, exited, stop-sigterm, ...).
 	SubState string
+	// LoadState is systemd's LoadState: loaded, not-found, masked, error. A unit name systemd has no file for is "not-found" and still reports
+	// ActiveState "inactive" / SubState "dead", so only this tells "stopped" from "no such unit". "" when the property was not read.
+	LoadState string
 	// Since is when the unit entered ActiveState.
 	Since time.Time
 

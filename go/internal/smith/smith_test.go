@@ -623,87 +623,6 @@ func TestA0ReachabilitySeverity(t *testing.T) {
 	})
 }
 
-func TestCompressorHealthFallback(t *testing.T) {
-	t.Run("warn when a compressor unit is inactive (no store wired)", func(t *testing.T) {
-		snap := snapWith(collector.Metrics{})
-		snap.Units["forge-compress@local"] = collector.UnitState{ActiveState: "failed"}
-		snap.Units["forge-a1"] = collector.UnitState{ActiveState: "active"} // not a proxy
-		s := newSmith(snap, nil, nil)
-		f := runOne(context.Background(), findCheck(t, "compressor_reachability"), s.checkEnv(context.Background()))
-		if f.Severity != SeverityWarn {
-			t.Errorf("severity = %s, want warn (summary %q)", f.Severity, f.Summary)
-		}
-	})
-	t.Run("ok when compressor units are active", func(t *testing.T) {
-		snap := snapWith(collector.Metrics{})
-		snap.Units["forge-compress@local"] = collector.UnitState{ActiveState: "active", SubState: "running"}
-		s := newSmith(snap, nil, nil)
-		f := runOne(context.Background(), findCheck(t, "compressor_reachability"), s.checkEnv(context.Background()))
-		if f.Severity != SeverityOK {
-			t.Errorf("severity = %s, want ok (summary %q)", f.Severity, f.Summary)
-		}
-	})
-}
-
-// TestCompressorHealthStorePath covers the registered-proxy path. Regression
-// (live-verify 2026-08-06): the check read Snap.Ports for proxy ports, but
-// the collector's probePorts only dials configured ports (cfg.Slots +
-// cfg.Ports) — dynamic compressor_proxies ports are never in that map, so the
-// zero value read as "down" and every healthy proxy flagged unhealthy. The
-// check must dial the port itself.
-func TestCompressorHealthStorePath(t *testing.T) {
-	proxy := store.ProxyRow{Service: "local", Label: "local", Port: 8788,
-		TargetURL: "http://127.0.0.1:8080", Unit: "forge-compress@local"}
-
-	t.Run("ok when unit active and port answers the direct dial", func(t *testing.T) {
-		db := openDB(t)
-		if err := db.Routing().SaveProxy(context.Background(), proxy); err != nil {
-			t.Fatalf("SaveProxy: %v", err)
-		}
-		snap := snapWith(collector.Metrics{})
-		snap.Units["forge-compress@local"] = collector.UnitState{ActiveState: "active", SubState: "running"}
-		// Deliberately NO snap.Ports entry — that is the production reality
-		// for proxy ports and the bug this test pins.
-		s := newSmith(snap, db, func(d *Deps) {
-			d.DialPort = func(int) bool { return true }
-		})
-		f := runOne(context.Background(), findCheck(t, "compressor_reachability"), s.checkEnv(context.Background()))
-		if f.Severity != SeverityOK {
-			t.Errorf("severity = %s, want ok (summary %q)", f.Severity, f.Summary)
-		}
-	})
-	t.Run("warn when the port dial fails", func(t *testing.T) {
-		db := openDB(t)
-		if err := db.Routing().SaveProxy(context.Background(), proxy); err != nil {
-			t.Fatalf("SaveProxy: %v", err)
-		}
-		snap := snapWith(collector.Metrics{})
-		snap.Units["forge-compress@local"] = collector.UnitState{ActiveState: "active", SubState: "running"}
-		s := newSmith(snap, db, func(d *Deps) {
-			d.DialPort = func(int) bool { return false }
-		})
-		f := runOne(context.Background(), findCheck(t, "compressor_reachability"), s.checkEnv(context.Background()))
-		if f.Severity != SeverityWarn {
-			t.Errorf("severity = %s, want warn (summary %q)", f.Severity, f.Summary)
-		}
-	})
-	t.Run("orphaned proxies are skipped", func(t *testing.T) {
-		db := openDB(t)
-		p := proxy
-		p.OrphanedAt = time.Now()
-		if err := db.Routing().SaveProxy(context.Background(), p); err != nil {
-			t.Fatalf("SaveProxy: %v", err)
-		}
-		s := newSmith(snapWith(collector.Metrics{}), db, func(d *Deps) {
-			d.DialPort = func(int) bool { return false }
-		})
-		f := runOne(context.Background(), findCheck(t, "compressor_reachability"), s.checkEnv(context.Background()))
-		if f.Severity != SeverityOK || !strings.Contains(f.Summary, "no compressor proxies") {
-			t.Errorf("got %s %q, want ok / no compressor proxies registered", f.Severity, f.Summary)
-		}
-	})
-}
-
 func TestForgeSelf(t *testing.T) {
 	db := openDB(t)
 	// Seed an FK violation so the info path is exercised (compatibilities is
@@ -980,7 +899,7 @@ func TestThresholdsParsing(t *testing.T) {
 	want := Thresholds{
 		GTTWarnPct: 70, GTTCritPct: 95, DiskWarnPct: 85, DiskCritPct: 99, DeviceLostWindowMinutes: 15,
 		CompressorRSSWindowHours: 6, CompressorRSSGrowthWarnPct: 40, CompressorRestartsWarnPerHour: 3,
-		BuildRefreshBehindN: 500, CompressorFailOpenWarnPct: 10,
+		BuildRefreshBehindN: 500,
 	}
 	if got != want {
 		t.Errorf("thresholds = %+v, want %+v (partial override + defaults)", got, want)

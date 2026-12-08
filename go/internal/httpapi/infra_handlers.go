@@ -808,7 +808,6 @@ func (s *Server) handleMetricsSettingsPut(w http.ResponseWriter, r *http.Request
 type systemSettingsResponse struct {
 	Listen       string `json:"listen"`
 	RouterListen string `json:"router_listen"`
-	MCPListen    string `json:"mcp_listen"`
 	DBPath       string `json:"db_path"`
 	TTSUnit      string `json:"tts_unit"`
 
@@ -845,7 +844,6 @@ type systemSettingsResponse struct {
 const (
 	systemDefaultListen       = "127.0.0.1:5000"
 	systemDefaultRouterListen = ":8085"
-	systemDefaultMCPListen    = ":8095"
 	systemDefaultDBPath       = "/var/lib/forge/forge.db"
 	systemDefaultTTSUnit      = "forge-tts"
 )
@@ -857,9 +855,6 @@ func (r *systemSettingsResponse) applySystemDefaults() {
 	if r.RouterListen == "" {
 		r.RouterListen = systemDefaultRouterListen
 	}
-	if r.MCPListen == "" {
-		r.MCPListen = systemDefaultMCPListen
-	}
 	if r.DBPath == "" {
 		r.DBPath = systemDefaultDBPath
 	}
@@ -870,7 +865,7 @@ func (r *systemSettingsResponse) applySystemDefaults() {
 
 func (s *Server) resolvedSystemSettings(ctx context.Context) systemSettingsResponse {
 	resp := systemSettingsResponse{Ports: map[string]int{}, CookieSecure: true}
-	if err := json.Unmarshal(s.getRawSetting(ctx, "infra.server"), &resp); err != nil { // Listen/RouterListen/MCPListen/DBPath/TTSUnit/CookieSecure
+	if err := json.Unmarshal(s.getRawSetting(ctx, "infra.server"), &resp); err != nil { // Listen/RouterListen/DBPath/TTSUnit/CookieSecure
 		log.Printf("httpapi: warning: corrupt stored setting: %v", err)
 	}
 	if err := json.Unmarshal(s.getRawSetting(ctx, "infra.paths"), &resp); err != nil { // ModelsDir/SysconfigDir/StateDir/IconsDir/VulkanBin/RocmBin
@@ -893,8 +888,10 @@ func (s *Server) handleSystemSettingsGet(w http.ResponseWriter, r *http.Request)
 type systemSettingsBody struct {
 	Listen       *string `json:"listen"`
 	RouterListen *string `json:"router_listen"`
-	MCPListen    *string `json:"mcp_listen"`
-	DBPath       *string `json:"db_path"`
+	// MCPListen is accepted and ignored: the MCP server was removed on 2026-12-03, and this body is decoded strictly, so a browser tab
+	// still running the old settings page (which sent the field) would otherwise get a 400 for an unknown field.
+	MCPListen *string `json:"mcp_listen"`
+	DBPath    *string `json:"db_path"`
 	TTSUnit      *string `json:"tts_unit"`
 
 	ModelsDir    *string `json:"models_dir"`
@@ -936,7 +933,6 @@ func (s *Server) buildSystemCandidate(ctx context.Context, body systemSettingsBo
 	}
 	checkAddr("listen", body.Listen, &merged.Listen)
 	checkAddr("router_listen", body.RouterListen, &merged.RouterListen)
-	checkAddr("mcp_listen", body.MCPListen, &merged.MCPListen)
 	if body.DBPath != nil {
 		merged.DBPath = *body.DBPath
 	}
@@ -1050,7 +1046,6 @@ func (s *Server) handleSystemSettingsPut(w http.ResponseWriter, r *http.Request)
 	serverPatch := map[string]json.RawMessage{}
 	putStringField(serverPatch, "listen", &merged.Listen)
 	putStringField(serverPatch, "router_listen", &merged.RouterListen)
-	putStringField(serverPatch, "mcp_listen", &merged.MCPListen)
 	putStringField(serverPatch, "db_path", &merged.DBPath)
 	putStringField(serverPatch, "tts_unit", &merged.TTSUnit)
 	putBoolField(serverPatch, "cookie_secure", &merged.CookieSecure)

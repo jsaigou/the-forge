@@ -96,10 +96,27 @@ type Service struct {
 	// Per-Service (not a package global) so tests can run multiple
 	// isolated Services concurrently.
 	intent map[int64]string
+
+	// base parents every background context, so Close can cancel all of it; wg counts the goroutines goSafe started.
+	base   context.Context
+	stop   context.CancelFunc
+	wg     sync.WaitGroup
+	closed bool // set by Close: no new worker starts
 }
 
 func New(d Deps) *Service {
-	return &Service{d: d, active: map[int64]context.CancelFunc{}, intent: map[int64]string{}}
+	base, stop := context.WithCancel(context.Background())
+	return &Service{d: d, active: map[int64]context.CancelFunc{}, intent: map[int64]string{}, base: base, stop: stop}
+}
+
+// Close cancels every download and enrichment goroutine and returns once they have all exited, so the caller can then close the
+// store or remove the models directory. Interrupted jobs are left paused, as Pause leaves them. Later Start calls do nothing.
+func (s *Service) Close() {
+	s.mu.Lock()
+	s.closed = true
+	s.mu.Unlock()
+	s.stop()
+	s.wg.Wait()
 }
 
 func (s *Service) setIntent(jobID int64, v string) {
@@ -129,12 +146,6 @@ func (s *Service) isRunning(jobID int64) bool {
 	return ok
 }
 
-func (s *Service) setActive(jobID int64, cancel context.CancelFunc) {
-	s.mu.Lock()
-	s.active[jobID] = cancel
-	s.mu.Unlock()
-}
-
 func (s *Service) clearActive(jobID int64) {
 	s.mu.Lock()
 	delete(s.active, jobID)
@@ -154,14 +165,16 @@ func (s *Service) cancelActive(jobID int64) bool {
 	return ok
 }
 
-// goSafe launches fn in a panic-recovering goroutine — mirrors
-// httpapi/gosafe.go's goSafe exactly; duplicated rather than imported
-// because httpapi imports this package, not the other way around.
-func goSafe(logf func(string, ...any), name string, fn func()) {
+// goSafe launches fn in a panic-recovering goroutine that Close waits for — the recovery mirrors httpapi/gosafe.go's goSafe;
+// duplicated rather than imported because httpapi imports this package, not the other way around. A caller that is not itself
+// one of these goroutines must hold s.mu and have checked s.closed, so nothing is added while Close is waiting.
+func (s *Service) goSafe(name string, fn func()) {
+	s.wg.Add(1)
 	go func() {
+		defer s.wg.Done()
 		defer func() {
 			if r := recover(); r != nil {
-				logf("hfdownload: goroutine %q panic: %v", name, r)
+				s.d.logf("hfdownload: goroutine %q panic: %v", name, r)
 			}
 		}()
 		fn()

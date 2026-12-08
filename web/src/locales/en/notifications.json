@@ -1,0 +1,40 @@
+{
+  "title": "Notifications",
+  "bell": "Notifications",
+  "bell_unread_one": "Notifications: {{count}} not yet acknowledged",
+  "bell_unread_other": "Notifications: {{count}} not yet acknowledged",
+  "loading": "Loading notifications…",
+  "load_failed": "Could not load notifications.",
+  "empty": "Nothing needs your attention.",
+  "show_dismissed": "Show dismissed",
+  "acknowledge": "Acknowledge",
+  "acknowledge_all": "Acknowledge all ({{count}})",
+  "dismiss": "Dismiss",
+  "acknowledge_failed": "Could not acknowledge this notification: {{reason}}",
+  "dismiss_failed": "Could not dismiss this notification: {{reason}}",
+  "acknowledge_all_failed": "Could not acknowledge the notifications: {{reason}}",
+  "close": "Close",
+  "ask_smith_title": "Ask smith about {{code}}",
+  "occurrences_one": "{{count}} time",
+  "occurrences_other": "{{count}} times",
+  "first_seen": "first seen {{when}}",
+  "state": {
+    "new": "New",
+    "acknowledged": "Acknowledged",
+    "dismissed": "Dismissed"
+  },
+  "severity": {
+    "info": "info",
+    "warn": "warning",
+    "crit": "critical"
+  },
+  "codes": {
+    "INFERENCE_HANG": { "title": "Inference appears stuck" },
+    "GTT_HIGH": { "title": "GPU memory (GTT) is nearly full" },
+    "SLOT_ERROR_STORM": { "title": "A slot is returning many errors" },
+    "UNIT_OOM": { "title": "A service was killed for running out of memory" },
+    "UNIT_CRASH": { "title": "A service crashed" },
+    "UNIT_RESTARTED": { "title": "A service restarted" },
+    "DUPLEX_LOAD_BLOCKED": { "title": "A speech-to-speech engine could not be loaded" }
+  }
+}

@@ -41,6 +41,7 @@ func newTestService(t *testing.T, handler http.HandlerFunc) (*Service, *store.DB
 		Cfg:   func() *config.Config { return cfg },
 		Logf:  t.Logf,
 	})
+	t.Cleanup(svc.Close)
 	return svc, db, dir
 }
 

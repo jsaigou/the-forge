@@ -39,9 +39,6 @@ type SlotLaunchStore interface {
 	Disarm(ctx context.Context, slot string, generation int64) (bool, error)
 }
 
-// llamaRoot is the one directory a pooled llama-server may live under (the same root the plain llama-server kind uses).
-const llamaRoot = "/opt/forge/llama.cpp-upstream-plain"
-
 // LaunchSpec is a catalog config resolved to what a llama-server launch needs.
 type LaunchSpec struct {
 	// Row marks an engine whose launch is a slot_launches row run by `forge slot-exec` (Radiance), not a llama-server command line the launcher
@@ -80,8 +77,8 @@ func ValidateLaunchSpec(spec LaunchSpec, modelRoots []string) error {
 	if spec.Row {
 		return validateRowSpec(spec, modelRoots)
 	}
-	if !path.IsAbs(spec.Bin) || path.Clean(spec.Bin) != spec.Bin || path.Base(spec.Bin) != "llama-server" || !strings.HasPrefix(spec.Bin, llamaRoot+"/") {
-		return fmt.Errorf("its llama-server (%s) must be a clean path to llama-server under %s", spec.Bin, llamaRoot)
+	if err := checkLlamaBin(spec.Bin); err != nil {
+		return fmt.Errorf("its llama-server: %w", err)
 	}
 	if spec.Backend != "vulkan" && spec.Backend != "rocm" {
 		return fmt.Errorf("backend %q is not supported in the pool (vulkan and rocm llama-server builds only)", spec.Backend)

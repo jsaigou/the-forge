@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next";
 import { capLabel, OVERRIDE_ONLY_KEYS } from "../lib/chatTemplateCaps";
 import { InfoTip } from "./InfoTip";
 
@@ -38,7 +39,13 @@ export function ChatTemplateCapsOverrideEditor({
   override: CapsOverride;
   onChange: (next: CapsOverride) => void;
 }) {
-  const keys = [...new Set([...Object.keys(probed), ...OVERRIDE_ONLY_KEYS])].sort((a, b) => capLabel(a).localeCompare(capLabel(b)));
+  const { t } = useTranslation("settings");
+  // capLabel returns a translation key path for the capabilities it knows, and plain text for one it does not.
+  const label = (key: string) => t(capLabel(key), { defaultValue: capLabel(key) });
+  const keys = [...new Set([...Object.keys(probed), ...OVERRIDE_ONLY_KEYS])].sort((a, b) => label(a).localeCompare(label(b)));
+  // Two build eras name one fact differently (supports_tool_calls / supports_tools) and an override targets one real key,
+  // so rows that would read the same also show their key.
+  const rowName = (key: string) => (keys.some((k) => k !== key && label(k) === label(key)) ? `${label(key)} (${key})` : label(key));
 
   function setState(key: string, state: OverrideState) {
     const next = { ...(override ?? {}) };
@@ -53,22 +60,22 @@ export function ChatTemplateCapsOverrideEditor({
   return (
     <div className="form-row" style={{ gridColumn: "1 / -1" }}>
       <span style={{ display: "flex", alignItems: "center", gap: 4 }}>
-        Chat template overrides
-        <InfoTip text="Corrects or supplies a chat-template capability llama.cpp's own /props probe gets wrong, or can't see at all (whether this build honors the enable_thinking kwarg has no live signal — an operator has to say so). Auto uses the live probe from this config's last load; Force on/off always wins over it." />
+        {t("catalog.caps_editor.title")}
+        <InfoTip text={t("catalog.caps_editor.help")} />
       </span>
       <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 4 }}>
         {keys.map((key) => {
           const probedVal = probed[key];
           return (
             <div key={key} style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 11.5 }}>
-              <span style={{ flex: 1 }}>{capLabel(key)}</span>
+              <span style={{ flex: 1 }}>{rowName(key)}</span>
               <span className="chip" style={{ fontSize: 10, opacity: probedVal === undefined ? 0.55 : 1 }}>
-                probe: {probedVal === undefined ? "—" : probedVal ? "✓" : "✗"}
+                {t("catalog.caps_editor.probe")}: {probedVal === undefined ? "—" : probedVal ? "✓" : "✗"}
               </span>
               <select value={stateOf(override, key)} onChange={(e) => setState(key, e.target.value as OverrideState)}>
-                <option value="auto">Auto (use probe)</option>
-                <option value="on">Force on</option>
-                <option value="off">Force off</option>
+                <option value="auto">{t("catalog.caps_editor.auto")}</option>
+                <option value="on">{t("catalog.caps_editor.force_on")}</option>
+                <option value="off">{t("catalog.caps_editor.force_off")}</option>
               </select>
             </div>
           );

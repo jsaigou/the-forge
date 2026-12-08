@@ -107,16 +107,18 @@ func parseNets(v string) []netip.Prefix {
 	return out
 }
 
-// driverFactory returns the per-session driver constructor. Pool-backed remote mode returns the tenant-aware one (second value) and nil for the first.
-func driverFactory(name string) (func() duplex.DuplexDriver, func(string) (duplex.DuplexDriver, error)) {
+// driverFactory returns the per-session driver constructor. Pool-backed remote mode returns the tenant-aware one (second value) and nil for the first,
+// and the engine control (third value) that reads the state of the engine behind each tenant and starts its load; the other modes have none (nil).
+func driverFactory(name string) (func() duplex.DuplexDriver, func(string) (duplex.DuplexDriver, error), EngineControl) {
 	if name == "remote" && os.Getenv("FORGE_DUPLEX_DAEMON_KEY") != "" {
-		return nil, poolBackedDrivers()
+		drivers, engines := poolBackedDrivers()
+		return nil, drivers, engines
 	}
-	return plainDriverFactory(name), nil
+	return plainDriverFactory(name), nil, nil
 }
 
-// poolBackedDrivers builds the tenant-aware constructor from the environment (ADR-0029).
-func poolBackedDrivers() func(string) (duplex.DuplexDriver, error) {
+// poolBackedDrivers builds the tenant-aware constructor and the engine control from the environment (ADR-0029).
+func poolBackedDrivers() (func(string) (duplex.DuplexDriver, error), EngineControl) {
 	spec := os.Getenv("FORGE_DUPLEX_TENANTS")
 	if spec == "" {
 		spec = os.Getenv("FORGE_DUPLEX_ENGINE_TENANT")
@@ -143,7 +145,7 @@ func poolBackedDrivers() func(string) (duplex.DuplexDriver, error) {
 		log.Fatalf("forge-duplex: FORGE_DUPLEX_CARD_RENDER=%q is not built in; v1 ships haru", render)
 	}
 	loc := &duplexremote.DaemonLocator{BaseURL: env("FORGE_DUPLEX_DAEMON_URL", "http://127.0.0.1:5000"), Key: os.Getenv("FORGE_DUPLEX_DAEMON_KEY")}
-	return poolDrivers(base, loc, tenants)
+	return poolDrivers(base, loc, tenants), &poolEngines{admin: loc, tenants: tenants}
 }
 
 func plainDriverFactory(name string) func() duplex.DuplexDriver {
@@ -203,10 +205,11 @@ func safetyFactory(name string) func() duplexsafety.Policy {
 func main() {
 	logger := log.New(os.Stderr, "", log.LstdFlags|log.LUTC)
 
-	newDriver, newDriverFor := driverFactory(env("FORGE_DUPLEX_DRIVER", "loopback"))
+	newDriver, newDriverFor, engines := driverFactory(env("FORGE_DUPLEX_DRIVER", "loopback"))
 	srv := New(Options{
 		NewDriver:      newDriver,
 		NewDriverFor:   newDriverFor,
+		Engines:        engines,
 		NewSafety:      safetyFactory(env("FORGE_DUPLEX_SAFETY", "")),
 		MaxLanes:       envInt("FORGE_DUPLEX_MAX_LANES", defaultMaxLanes),
 		MaxMinutes:     envInt("FORGE_DUPLEX_MAX_MINUTES", defaultMaxMinutes),

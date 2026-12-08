@@ -27,7 +27,9 @@ type fakePool struct {
 	configs   map[string]int
 	configErr error
 	// leases: when set, targets are handed out with a lease like the real pool does, and these count what happened to it.
-	leases                            bool
+	leases bool
+	// kind is the engine kind a resolved target reports.
+	kind                              string
 	held, acquired, released, renewed int
 }
 
@@ -71,7 +73,7 @@ func (f *fakePool) Resolve(_ context.Context, function, model string) (specialis
 	if f.err != nil {
 		return specialist.Target{}, f.err
 	}
-	return f.leased(specialist.Target{Occupant: "member", Slot: "s2", BaseURL: f.target, Touch: func() { f.mu.Lock(); f.touched++; f.mu.Unlock() }}), nil
+	return f.leased(specialist.Target{Occupant: "member", Slot: "s2", Kind: f.kind, BaseURL: f.target, Touch: func() { f.mu.Lock(); f.touched++; f.mu.Unlock() }}), nil
 }
 
 // poolMember is a fake specialist process recording what reaches it.

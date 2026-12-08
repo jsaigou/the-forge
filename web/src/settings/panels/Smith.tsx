@@ -314,8 +314,6 @@ function ThresholdsCard({ canAdmin }: { canAdmin: boolean }) {
             onChange={(v) => g.setField("thresholds", { ...active.thresholds, device_lost_window_minutes: Number(v) })} />
           <Field rec={F["smith.thresholds.build_refresh_behind_n"]} value={active.thresholds.build_refresh_behind_n} disabled={!canAdmin}
             onChange={(v) => g.setField("thresholds", { ...active.thresholds, build_refresh_behind_n: Number(v) })} />
-          <Field rec={F["smith.thresholds.compressor_failopen_warn_pct"]} value={active.thresholds.compressor_failopen_warn_pct} disabled={!canAdmin}
-            onChange={(v) => g.setField("thresholds", { ...active.thresholds, compressor_failopen_warn_pct: Number(v) })} />
         </div>
         {canAdmin && g.dirty && (
           <div className="form-actions sm-mt">

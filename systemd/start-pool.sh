@@ -34,11 +34,19 @@ need() { local v="${!1:-}"; [[ -n "$v" ]] || die "$1 is required for kind $kind"
 is_int()  { [[ "${1}" =~ ^[0-9]{1,10}$ ]]; }
 is_word() { [[ "${1}" =~ ^[A-Za-z0-9._:-]{1,64}$ ]]; }
 is_bool() { [[ "${1}" == true || "${1}" == false ]]; }
-# A path parameter: absolute, no "..", no control characters, under the install tree. (The daemon validates the exact model roots from its own config.)
-is_path() { [[ "${1}" == /opt/forge/* && "${1}" != *..* && "${1}" != *[[:cntrl:]]* ]]; }
+# The one other folder model files may live in: this host's models folder, when it is outside the install tree. The installer writes it into the
+# installed copy of this script. It is assigned here, so nothing in the unit's environment (which the daemon writes) can set or widen it.
+EXTRA_MODEL_ROOT=""
+# A path parameter (always a model file): absolute, no "..", no control characters, under the install tree or the models folder. (The daemon
+# validates the exact model roots from its own config.)
+is_path() {
+  [[ "${1}" != *..* && "${1}" != *[[:cntrl:]]* ]] || return 1
+  [[ "${1}" == /opt/forge/* ]] && return 0
+  [[ -n "$EXTRA_MODEL_ROOT" && "${1}" == "$EXTRA_MODEL_ROOT"/* ]]
+}
 int_opt()  { local n="FORGE_POOL_P_$1" f="$2"; local v="${!n:-}"; [[ -z "$v" ]] && return 0; is_int "$v" || die "$n must be a whole number"; ARGS+=("$f" "$v"); }
 word_opt() { local n="FORGE_POOL_P_$1" f="$2"; local v="${!n:-}"; [[ -z "$v" ]] && return 0; is_word "$v" || die "$n must be a plain word"; ARGS+=("$f" "$v"); }
-path_opt() { local n="FORGE_POOL_P_$1" f="$2"; local v="${!n:-}"; [[ -z "$v" ]] && return 0; is_path "$v" || die "$n must be a path under /opt/forge"; ARGS+=("$f" "$v"); }
+path_opt() { local n="FORGE_POOL_P_$1" f="$2"; local v="${!n:-}"; [[ -z "$v" ]] && return 0; is_path "$v" || die "$n must be a path under /opt/forge or the models folder this launcher was installed with"; ARGS+=("$f" "$v"); }
 path_req() { need "FORGE_POOL_P_$1"; path_opt "$1" "$2"; }
 real() { readlink -f "$1" 2>/dev/null || realpath "$1"; }
 # The binary must exist, be executable, and (after symlinks) still lie under its root.
@@ -75,17 +83,31 @@ ARGS=()
 CWD=/opt/forge
 case "$kind" in
   llama-server)
-    root=/opt/forge/llama.cpp-upstream-plain
-    need FORGE_POOL_P_BUILD
-    [[ "$FORGE_POOL_P_BUILD" =~ ^build-[a-z0-9-]{1,48}$ ]] || die "FORGE_POOL_P_BUILD must be a build directory name"
-    BIN="$root/$FORGE_POOL_P_BUILD/bin/llama-server"; check_bin "$BIN" "$root"
+    # The program is named by exactly one of BUILD (a build directory of the llama.cpp tree) and BIN (a llama-server under the install
+    # root, such as the one the installer builds; the daemon checks it against the catalog's build roots).
+    if [[ -n "${FORGE_POOL_P_BIN:-}" ]]; then
+      [[ -z "${FORGE_POOL_P_BUILD:-}" ]] || die "set FORGE_POOL_P_BUILD or FORGE_POOL_P_BIN, not both"
+      root=/opt/forge
+      BIN="$FORGE_POOL_P_BIN"
+      [[ "${BIN##*/}" == llama-server ]] || die "FORGE_POOL_P_BIN must be a llama-server"
+    else
+      root=/opt/forge/llama.cpp-upstream-plain
+      need FORGE_POOL_P_BUILD
+      [[ "$FORGE_POOL_P_BUILD" =~ ^build-[a-z0-9-]{1,48}$ ]] || die "FORGE_POOL_P_BUILD must be a build directory name"
+      BIN="$root/$FORGE_POOL_P_BUILD/bin/llama-server"
+    fi
+    check_bin "$BIN" "$root"
     path_req MODEL -m
     path_opt MMPROJ --mmproj
     word_opt ALIAS --alias
-    int_opt CTX -c; int_opt BATCH -b; int_opt UBATCH -ub; int_opt THREADS -t; int_opt NGL -ngl; int_opt PARALLEL --parallel
+    int_opt CTX -c; int_opt BATCH -b; int_opt UBATCH -ub; int_opt THREADS -t; int_opt NGL -ngl; int_opt PARALLEL --parallel; int_opt CACHE_RAM --cache-ram
     if [[ -n "${FORGE_POOL_P_EMBEDDING:-}" ]]; then
       is_bool "$FORGE_POOL_P_EMBEDDING" || die "FORGE_POOL_P_EMBEDDING must be true or false"
       [[ "$FORGE_POOL_P_EMBEDDING" == true ]] && ARGS+=(--embedding)
+    fi
+    if [[ -n "${FORGE_POOL_P_CPU_ONLY:-}" ]]; then
+      is_bool "$FORGE_POOL_P_CPU_ONLY" || die "FORGE_POOL_P_CPU_ONLY must be true or false"
+      [[ "$FORGE_POOL_P_CPU_ONLY" == true ]] && ARGS+=(--device none --no-mmproj-offload)
     fi
     ARGS+=(--host 127.0.0.1 --port "$port")
     ;;
@@ -93,12 +115,12 @@ case "$kind" in
     # A catalog config hosted in the pool (ADR-0022): the daemon resolves the config exactly as it does for an LLM slot and writes its env file
     # plus <slot>.args (one argument per line, as start-aN.sh reads them). The args are the catalog's own, admin-written and step-up gated, and run
     # on the same trust model as the LLM slots. This launcher only runs a llama-server under the install root and refuses the flags the pool owns.
-    root=/opt/forge/llama.cpp-upstream-plain
+    root=/opt/forge
     need FORGE_POOL_P_BIN
     BIN="$FORGE_POOL_P_BIN"
     [[ "${BIN##*/}" == llama-server ]] || die "FORGE_POOL_P_BIN must be a llama-server"
     check_bin "$BIN" "$root"
-    need FORGE_POOL_P_MODEL; is_path "$FORGE_POOL_P_MODEL" || die "FORGE_POOL_P_MODEL must be a path under /opt/forge"
+    need FORGE_POOL_P_MODEL; is_path "$FORGE_POOL_P_MODEL" || die "FORGE_POOL_P_MODEL must be a path under /opt/forge or the models folder this launcher was installed with"
     need FORGE_POOL_P_ALIAS; is_word "$FORGE_POOL_P_ALIAS" || die "FORGE_POOL_P_ALIAS must be a plain word"
     need FORGE_POOL_P_CTX;   is_int  "$FORGE_POOL_P_CTX"   || die "FORGE_POOL_P_CTX must be a whole number"
     ARGS+=(--model "$FORGE_POOL_P_MODEL" --alias "$FORGE_POOL_P_ALIAS" --host 127.0.0.1 --port "$port" --ctx-size "$FORGE_POOL_P_CTX" -ngl 99 --metrics)
@@ -134,16 +156,16 @@ case "$kind" in
     # Every value is a validated path under /opt/forge, so nothing here is a command line.
     root=/opt/forge/zonos3.cpp/build
     BIN="$root/zonos3-server"; check_bin "$BIN" "$root"
-    need FORGE_POOL_P_MODEL; is_path "$FORGE_POOL_P_MODEL" || die "FORGE_POOL_P_MODEL must be a path under /opt/forge"
+    need FORGE_POOL_P_MODEL; is_path "$FORGE_POOL_P_MODEL" || die "FORGE_POOL_P_MODEL must be a path under /opt/forge or the models folder this launcher was installed with"
     ARGS+=("$FORGE_POOL_P_MODEL")
     path_req ZAC --zac; path_req SPK_ENCODER --spk-encoder; path_opt ZAC_ENCODER --zac-encoder; path_opt SSL_TEACHER --ssl-teacher
     # Alignment heads, one file per language (the steering spans follow the model's reading position through them). English serves en_us and en_gb.
     if [[ -n "${FORGE_POOL_P_LACI_EN:-}" ]]; then
-      is_path "$FORGE_POOL_P_LACI_EN" || die "FORGE_POOL_P_LACI_EN must be a path under /opt/forge"
+      is_path "$FORGE_POOL_P_LACI_EN" || die "FORGE_POOL_P_LACI_EN must be a path under /opt/forge or the models folder this launcher was installed with"
       ARGS+=(--laci-heads "en_us=$FORGE_POOL_P_LACI_EN" --laci-heads "en_gb=$FORGE_POOL_P_LACI_EN")
     fi
     if [[ -n "${FORGE_POOL_P_LACI_JA:-}" ]]; then
-      is_path "$FORGE_POOL_P_LACI_JA" || die "FORGE_POOL_P_LACI_JA must be a path under /opt/forge"
+      is_path "$FORGE_POOL_P_LACI_JA" || die "FORGE_POOL_P_LACI_JA must be a path under /opt/forge or the models folder this launcher was installed with"
       ARGS+=(--laci-heads "ja=$FORGE_POOL_P_LACI_JA")
     fi
     ARGS+=(--host 127.0.0.1 --port "$port" --gpu)
