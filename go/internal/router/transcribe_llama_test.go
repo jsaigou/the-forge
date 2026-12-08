@@ -142,8 +142,13 @@ func TestLlamaSTT_NativeFormatsArriveUntouched(t *testing.T) {
 
 // Anything unrecognised is refused before ffmpeg sees it: a playlist would otherwise let a caller read files on the host.
 func TestLlamaSTT_UnknownContentIsRefused(t *testing.T) {
-	for name, audio := range map[string][]byte{"playlist": []byte("#EXTM3U\n#EXTINF:1,\nfile:///etc/passwd\n"), "concat": []byte("ffconcat version 1.0\nfile /etc/passwd\n"),
-		"text": []byte("hello"), "empty": {}, "broken ogg": []byte("OggSnot really")} {
+	refused := map[string][]byte{"playlist": []byte("#EXTM3U\n#EXTINF:1,\nfile:///etc/passwd\n"), "concat": []byte("ffconcat version 1.0\nfile /etc/passwd\n"),
+		"text": []byte("hello"), "empty": {}}
+	// A recognised container that is broken is ffmpeg's to reject; without ffmpeg the answer is the 501 tested below.
+	if _, err := exec.LookPath("ffmpeg"); err == nil {
+		refused["broken ogg"] = []byte("OggSnot really")
+	}
+	for name, audio := range refused {
 		member, got := newLlamaMember(t, sttReply("x", 20))
 		rr := transcribe(t, "llama-server", member, audio, nil)
 		if rr.Code != 422 || got.calls != 0 {
