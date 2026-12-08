@@ -625,6 +625,9 @@ func (s *Smith) selfContextBlock(ctx context.Context) string {
 	if sc.Metrics != nil {
 		fmt.Fprintf(&b, "Memory: %.1f%% used. Disk: %.1f%% used.\n", sc.Metrics.MemPct, sc.Metrics.DiskPct)
 	}
+	if line := slotsLine(sc.Slots, sc.MemoryBudget); line != "" {
+		b.WriteString(line)
+	}
 	if len(sc.Alerts) > 0 {
 		b.WriteString("Active alerts:\n")
 		for _, a := range sc.Alerts {
@@ -664,10 +667,11 @@ func (s *Smith) notificationsBlock(ctx context.Context) string {
 	if len(notifications) > 5 {
 		notifications = notifications[len(notifications)-5:]
 	}
+	now := s.d.Now()
 	var b strings.Builder
-	b.WriteString("\n== Recent notifications ==\n")
+	b.WriteString("\n== Open notifications (not dismissed; each shows when it was last seen) ==\n")
 	for _, n := range notifications {
-		fmt.Fprintf(&b, "- [%s] %s: %s\n", n.Severity, n.Code, scrubSecretPatterns(n.Message))
+		fmt.Fprintf(&b, "- [%s] %s (last seen %s): %s\n", n.Severity, n.Code, ageText(now, n.LastSeen), scrubSecretPatterns(n.Message))
 	}
 	return b.String()
 }
@@ -859,6 +863,9 @@ func (s *Smith) buildContext(ctx context.Context, userText string, research []*w
 	header += languageDirective(lang)
 
 	blocks := []string{s.selfContextBlock(ctx)}
+	if pb := s.prefetchBlock(ctx, userText); pb != "" {
+		blocks = append(blocks, pb)
+	}
 	if wb := webResearchBlock(research); wb != "" {
 		blocks = append(blocks, wb)
 	}
@@ -1371,4 +1378,53 @@ func (s *Smith) AnalyzeInvestigation(ctx context.Context, invID int64) (convID, 
 	prompt := fmt.Sprintf("Analyze investigation #%d (%q) using the findings in context and suggest next steps.", invID, inv.Summary)
 	messageID, err = s.Chat(ctx, convID, prompt, ChatOptions{Escalate: true}) // always escalates — the whole point of this endpoint is Tier 2 commentary
 	return convID, messageID, err
+}
+
+// ageText says how long ago t was, for a context line: a notification three weeks old must not read as news.
+func ageText(now, t time.Time) string {
+	if t.IsZero() {
+		return "at an unknown time"
+	}
+	d := now.Sub(t)
+	switch {
+	case d < 0:
+		return "just now"
+	case d < time.Hour:
+		return fmt.Sprintf("%d min ago", int(d.Minutes()))
+	case d < 48*time.Hour:
+		return fmt.Sprintf("%d h ago", int(d.Hours()))
+	default:
+		return fmt.Sprintf("%d days ago", int(d.Hours()/24))
+	}
+}
+
+// slotsLine says which model is loaded on each slot, so "what is loaded?" is answered from context rather than by a round of tool calls.
+// "" when the scheduler reported no slots.
+func slotsLine(slots map[string]SlotAllocation, budget BudgetSummary) string {
+	if len(slots) == 0 {
+		return ""
+	}
+	names := make([]string, 0, len(slots))
+	for n := range slots {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	parts := make([]string, 0, len(names))
+	for _, n := range names {
+		a := slots[n]
+		if a.Mode == "" {
+			parts = append(parts, n+" empty")
+			continue
+		}
+		detail := fmt.Sprintf("%.1f GB", float64(a.MemoryBytes)/1e9)
+		if a.IdleSeconds != nil {
+			detail += fmt.Sprintf(", idle %ds", int(*a.IdleSeconds))
+		}
+		parts = append(parts, fmt.Sprintf("%s %s (%s)", n, a.Mode, detail))
+	}
+	line := "Slots: " + strings.Join(parts, "; ") + "."
+	if budget.TotalBytes > 0 {
+		line += fmt.Sprintf(" Model memory: %.1f of %.1f GB used.", float64(budget.UsedBytes)/1e9, float64(budget.TotalBytes)/1e9)
+	}
+	return line + "\n"
 }

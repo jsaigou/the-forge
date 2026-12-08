@@ -2747,6 +2747,7 @@ export interface SmithMessage {
   token_count: number | null;
   created_at: number;
   sources: SmithMessageSource[]; // never null — [] when this turn had no web research
+  rating: 1 | -1 | null; // the operator's verdict on an answer: 1 good, -1 bad, null not rated
 }
 
 export interface SmithConversationsResponse {

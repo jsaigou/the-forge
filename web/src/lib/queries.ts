@@ -2046,6 +2046,14 @@ export function useSmithConversation(id: number | null) {
   });
 }
 
+export function useSmithMessageRate(conversationId: number) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, rating }: { id: number; rating: 1 | -1 | 0 }) => api.smithMessageRate(id, rating),
+    onSuccess: () => qc.invalidateQueries({ queryKey: qk.smith.conversation(conversationId) }),
+  });
+}
+
 export function useSmithConversationDelete() {
   const qc = useQueryClient();
   return useMutation({

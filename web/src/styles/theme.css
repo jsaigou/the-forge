@@ -2267,6 +2267,17 @@ a.go.loaded { cursor: pointer; }
   background: color-mix(in srgb, var(--cool) 18%, var(--panel));
   border-color: color-mix(in srgb, var(--cool) 60%, var(--border));
 }
+/* Rating: the operator's good/bad verdict under each answer. Quiet until used. */
+.smith-rating { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
+.smith-rating-btn {
+  padding: 2px 10px; border-radius: 999px; border: 1px solid var(--border); background: transparent;
+  color: var(--text-mute); font-family: var(--ui); font-size: 11px; cursor: pointer; min-height: 24px;
+}
+.smith-rating-btn:hover:not(:disabled) { background: var(--bg); color: var(--text); }
+.smith-rating-btn:disabled { opacity: .5; cursor: default; }
+.smith-rating-btn.active-good { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 55%, var(--border)); background: color-mix(in srgb, var(--ok) 10%, var(--panel)); }
+.smith-rating-btn.active-bad { color: var(--crit); border-color: color-mix(in srgb, var(--crit) 55%, var(--border)); background: color-mix(in srgb, var(--crit) 10%, var(--panel)); }
+@media (max-width: 390px) { .smith-rating-btn { min-height: 44px; } }
 /* Missed patterns: operator-facing candidate list on the status surface
    (§3.7). Collapsible, below the identity line. */
 .smith-missed-patterns { margin-top: 8px; font-size: 11px; }

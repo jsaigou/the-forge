@@ -106,6 +106,12 @@ func TestMigration0090DryRunOnCopy(t *testing.T) {
 	if _, err := db.sql.Exec(`ALTER TABLE benchmarks DROP COLUMN tuple_json`); err != nil {
 		t.Fatal(err)
 	}
+	// 0114 added smith_messages.rating and rated_at.
+	for _, col := range []string{"rating", "rated_at"} {
+		if _, err := db.sql.Exec(`ALTER TABLE smith_messages DROP COLUMN ` + col); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if _, err := db.sql.Exec(`DELETE FROM schema_migrations WHERE version >= 90`); err != nil {
 		t.Fatal(err)
 	}
@@ -129,8 +135,8 @@ func TestMigration0090DryRunOnCopy(t *testing.T) {
 	defer cp.Close()
 	var v int
 	cp.sql.QueryRow(`SELECT MAX(version) FROM schema_migrations`).Scan(&v)
-	if v != 113 {
-		t.Fatalf("version=%d, want 113", v)
+	if v != 114 {
+		t.Fatalf("version=%d, want 114", v)
 	}
 	if raw, err := cp.Settings().Get(context.Background(), "marker"); err != nil || string(raw) != `"keep"` {
 		t.Fatalf("existing data lost: %v %s", err, raw)
