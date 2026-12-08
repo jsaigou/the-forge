@@ -1039,10 +1039,33 @@ func TestHostMemoryAndSwapChecks(t *testing.T) {
 		{"warn at 3 GiB", 3 * gib, 8 * gib, SeverityWarn},
 		{"crit when exhausted", 8*gib - 1<<20, 8 * gib, SeverityCrit},
 		{"ok with no swap", 0, 0, SeverityOK},
+		{"crit when exhausted and host memory unknown", 8*gib - 1<<20, 8 * gib, SeverityCrit},
 	} {
 		m := collector.Metrics{Memory: collector.Memory{SwapUsedBytes: tc.used, SwapTotalBytes: tc.total}}
 		if f := run("swap_pressure", m); f.Severity != tc.want {
 			t.Errorf("swap_pressure %s: %s (%q), want %s", tc.name, f.Severity, f.Summary, tc.want)
 		}
+	}
+	// 2026-12-09: swap exhausted by idle pages with 34 GiB available is not pressure; the same swap with the host inside its margin still is.
+	full := collector.Memory{SwapUsedBytes: 8*gib - 1<<20, SwapTotalBytes: 8 * gib}
+	for _, tc := range []struct {
+		name  string
+		avail int64
+		want  Severity
+	}{
+		{"exhausted, host memory ample", 34 * gib, SeverityOK},
+		{"exhausted, host inside the margin", 11 * gib, SeverityCrit},
+		{"exhausted, host below the floor", 6 * gib, SeverityCrit},
+	} {
+		if f := run("swap_pressure", collector.Metrics{Memory: full, Ledger: ledger(tc.avail)}); f.Severity != tc.want {
+			t.Errorf("swap_pressure %s: %s (%q), want %s", tc.name, f.Severity, f.Summary, tc.want)
+		}
+	}
+	part := collector.Memory{SwapUsedBytes: 3 * gib, SwapTotalBytes: 8 * gib}
+	if f := run("swap_pressure", collector.Metrics{Memory: part, Ledger: ledger(34 * gib)}); f.Severity != SeverityOK {
+		t.Errorf("3 GiB of swap with 34 GiB available: %s, want ok", f.Severity)
+	}
+	if f := run("swap_pressure", collector.Metrics{Memory: part, Ledger: ledger(11 * gib)}); f.Severity != SeverityWarn {
+		t.Errorf("3 GiB of swap with the host inside its margin: %s, want warn", f.Severity)
 	}
 }

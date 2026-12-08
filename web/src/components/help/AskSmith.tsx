@@ -26,6 +26,7 @@ import { Markdown } from "../smith/Markdown";
 import { RunbookCard } from "../smith/RunbookCard";
 import { SmithIndicators } from "../smith/SelfContextChip";
 import { SourcesList } from "../smith/SourcesList";
+import { RatingButtons } from "../smith/RatingButtons";
 import { ToolActivityList, ToolCallCard } from "../smith/ToolCallCard";
 import { SweepResult } from "./Diagnostics";
 
@@ -247,6 +248,7 @@ function MessageBubble({
         {msg.error && <div className="error-note" style={{ marginTop: 6 }}>{msg.error}</div>}
       </div>
       {hasDigDeeper && onDigDeeper && <DigDeeperChip onClick={onDigDeeper} />}
+      {hasContent && !msg.error && <RatingButtons msg={msg} />}
       <SourcesList sources={msg.sources} />
     </div>
   );

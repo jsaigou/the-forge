@@ -21,6 +21,7 @@
   "not_wired": "{{resource}}はこのサーバーではまだ接続されていません。",
   "not_found": "{{resource}}が見つかりません。",
   "invalid_id": "有効な{{resource}} IDではありません。",
+  "invalid_rating": "評価は「良い」「悪い」または解除のいずれかにしてください。",
   "not_available": "{{resource}}はこのサーバーでは利用できません。",
   "auth_required": "この操作にはサインインが必要です。",
   "session_required": "この操作には有効なログインセッションが必要です。",

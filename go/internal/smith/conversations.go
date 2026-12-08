@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 )
 
@@ -61,6 +62,8 @@ type Message struct {
 	TokenCount     *int            `json:"token_count"`
 	CreatedAt      int64           `json:"created_at"`
 	Sources        []MessageSource `json:"sources"` // never nil — [] when none
+	// Rating is the operator's verdict on an answer: 1 good, -1 bad, nil not rated (migration 0114).
+	Rating *int `json:"rating"`
 }
 
 // MessageSource is one citation smith read while answering (P5 web
@@ -133,7 +136,7 @@ func (s *Smith) GetConversation(ctx context.Context, id int64) (*Conversation, [
 	}
 
 	rows, err := s.d.Store.SQL().QueryContext(ctx,
-		`SELECT id, conversation_id, kind, content, evidence, model, tier, error, token_count, created_at, sources
+		`SELECT id, conversation_id, kind, content, evidence, model, tier, error, token_count, created_at, sources, rating
 		 FROM smith_messages WHERE conversation_id = ? ORDER BY id ASC`, id)
 	if err != nil {
 		return nil, nil, fmt.Errorf("smith: list messages: %w", err)
@@ -176,10 +179,10 @@ type messageRowScanner interface {
 func scanMessage(row messageRowScanner) (Message, error) {
 	var m Message
 	var evidence, model, tier, errStr sql.NullString
-	var tokenCount sql.NullInt64
+	var tokenCount, rating sql.NullInt64
 	var sourcesRaw string
 	if err := row.Scan(&m.ID, &m.ConversationID, &m.Kind, &m.Content,
-		&evidence, &model, &tier, &errStr, &tokenCount, &m.CreatedAt, &sourcesRaw); err != nil {
+		&evidence, &model, &tier, &errStr, &tokenCount, &m.CreatedAt, &sourcesRaw, &rating); err != nil {
 		return Message{}, fmt.Errorf("smith: scan message: %w", err)
 	}
 	if evidence.Valid {
@@ -197,6 +200,10 @@ func scanMessage(row messageRowScanner) (Message, error) {
 	if tokenCount.Valid {
 		v := int(tokenCount.Int64)
 		m.TokenCount = &v
+	}
+	if rating.Valid {
+		v := int(rating.Int64)
+		m.Rating = &v
 	}
 	m.Sources = decodeMessageSources(sourcesRaw)
 	return m, nil
@@ -322,6 +329,35 @@ func (s *Smith) setConversationTier(ctx context.Context, convID int64, tier stri
 		`UPDATE smith_conversations SET tier = ?, updated_at = ? WHERE id = ?`,
 		tier, s.d.Now().Unix(), convID); err != nil {
 		return fmt.Errorf("smith: set conversation tier: %w", err)
+	}
+	return nil
+}
+
+// ErrNotRatable is returned by RateMessage for a message that does not exist or is not one of smith's answers.
+var ErrNotRatable = errors.New("smith: no such answer to rate")
+
+// RateMessage records the operator's verdict on one of smith's answers: 1 good, -1 bad, 0 clears it. Only an answer (a deterministic or reasoning
+// message with content) can be rated; anything else is ErrNotRatable. Rating the same answer again replaces the verdict.
+func (s *Smith) RateMessage(ctx context.Context, id int64, rating int) error {
+	if s.d.Store == nil {
+		return ErrStoreUnwired
+	}
+	if rating < -1 || rating > 1 {
+		return fmt.Errorf("smith: rating %d is not -1, 0 or 1", rating)
+	}
+	var val, at any
+	if rating != 0 {
+		val, at = rating, s.d.Now().Unix()
+	}
+	res, err := s.d.Store.SQL().ExecContext(ctx,
+		`UPDATE smith_messages SET rating = ?, rated_at = ?
+		 WHERE id = ? AND kind IN (?, ?) AND content <> ''`,
+		val, at, id, MsgKindReasoning, MsgKindDeterministic)
+	if err != nil {
+		return fmt.Errorf("smith: rate message: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotRatable
 	}
 	return nil
 }

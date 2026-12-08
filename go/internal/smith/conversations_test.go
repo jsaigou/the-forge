@@ -263,3 +263,64 @@ func TestSetConversationTier(t *testing.T) {
 		t.Errorf("tier = %q, want %q", list[0].Tier, TierReasoning)
 	}
 }
+
+func TestRateMessage(t *testing.T) {
+	db := openDB(t)
+	s := New(Deps{Store: db})
+	ctx := context.Background()
+	conv, _ := s.CreateConversation(ctx, "rating")
+	user, _ := s.AppendUserMessage(ctx, conv, "is the gpu hung?")
+	model, tier := "qwen4-35b-a3b", TierReasoning
+	answer, _ := s.appendMessage(ctx, conv, MsgKindReasoning, "", nil, &model, &tier, nil, nil)
+
+	rating := func(id int64) *int {
+		_, msgs, err := s.GetConversation(ctx, conv)
+		if err != nil {
+			t.Fatalf("GetConversation: %v", err)
+		}
+		for _, m := range msgs {
+			if m.ID == id {
+				return m.Rating
+			}
+		}
+		t.Fatalf("message %d not found", id)
+		return nil
+	}
+
+	if err := s.RateMessage(ctx, answer, 1); !errors.Is(err, ErrNotRatable) {
+		t.Errorf("rating an answer that is still empty = %v, want ErrNotRatable", err)
+	}
+	if err := s.finalizeMessage(ctx, answer, "no hang", &model, &tier, nil); err != nil {
+		t.Fatalf("finalizeMessage: %v", err)
+	}
+	if got := rating(answer); got != nil {
+		t.Fatalf("unrated answer has rating %d", *got)
+	}
+	if err := s.RateMessage(ctx, answer, 1); err != nil {
+		t.Fatalf("RateMessage good: %v", err)
+	}
+	if got := rating(answer); got == nil || *got != 1 {
+		t.Errorf("after good = %v, want 1", got)
+	}
+	if err := s.RateMessage(ctx, answer, -1); err != nil {
+		t.Fatalf("RateMessage bad: %v", err)
+	}
+	if got := rating(answer); got == nil || *got != -1 {
+		t.Errorf("after bad = %v, want -1 (a second verdict replaces the first)", got)
+	}
+	if err := s.RateMessage(ctx, answer, 0); err != nil {
+		t.Fatalf("RateMessage clear: %v", err)
+	}
+	if got := rating(answer); got != nil {
+		t.Errorf("after clear = %d, want nil", *got)
+	}
+	if err := s.RateMessage(ctx, user, 1); !errors.Is(err, ErrNotRatable) {
+		t.Errorf("rating the operator's own message = %v, want ErrNotRatable", err)
+	}
+	if err := s.RateMessage(ctx, 99999, 1); !errors.Is(err, ErrNotRatable) {
+		t.Errorf("rating a missing message = %v, want ErrNotRatable", err)
+	}
+	if err := s.RateMessage(ctx, answer, 2); err == nil {
+		t.Error("rating 2 was accepted")
+	}
+}

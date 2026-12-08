@@ -175,7 +175,8 @@
       "none": "スワップは設定されていません",
       "crit": "スワップが枯渇しています({{used_gib}} / {{total_gib}} GiB)。圧縮されたRAMなので、メモリ逼迫を意味します",
       "warn": "スワップを{{used_gib}} GiB使用中(警告しきい値{{warn_gib}} GiB)。圧縮されたRAMです",
-      "ok": "スワップ使用量: {{used_gib}} GiB"
+      "ok": "スワップ使用量: {{used_gib}} GiB",
+      "ok_idle": "スワップを{{used_gib}} GiB使用中ですが、ホストメモリに{{avail_gib}} GiBの空きがあるため、メモリ逼迫ではなく待機中のページです"
     }
   },
   "status": {

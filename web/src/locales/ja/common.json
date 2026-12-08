@@ -499,6 +499,11 @@
     "web_research_on": "Web調査 オン",
     "missed_patterns_summary": "smithが考え込んだ質問 ({{count}})"
   },
+  "smith_rating": {
+    "group": "この回答を評価",
+    "good": "良い回答",
+    "bad": "悪い回答"
+  },
   "dig_deeper_chip": {
     "button": "さらに詳しく — フォローアップを質問"
   },

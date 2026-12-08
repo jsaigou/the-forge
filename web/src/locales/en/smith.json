@@ -175,7 +175,8 @@
       "none": "no swap configured",
       "crit": "swap is exhausted ({{used_gib}} of {{total_gib}} GiB); it is compressed RAM, so this is memory pressure",
       "warn": "{{used_gib}} GiB of swap in use (warn at {{warn_gib}} GiB); it is compressed RAM",
-      "ok": "{{used_gib}} GiB of swap in use"
+      "ok": "{{used_gib}} GiB of swap in use",
+      "ok_idle": "{{used_gib}} GiB of swap in use, but {{avail_gib}} GiB of host memory is available, so these are idle pages, not memory pressure"
     }
   },
   "status": {

@@ -21,6 +21,7 @@
   "not_wired": "{{resource}} isn't connected on this server yet.",
   "not_found": "{{resource}} not found.",
   "invalid_id": "This isn't a valid {{resource}} ID.",
+  "invalid_rating": "The rating must be good, bad or cleared.",
   "not_available": "{{resource}} isn't available on this server.",
   "auth_required": "You need to sign in to do this.",
   "session_required": "This requires an active login session.",

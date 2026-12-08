@@ -571,6 +571,8 @@ export const api = {
   // stays JSON-only, no fetch streaming (see lib/sse.ts).
   smithConversations: () => get<SmithConversationsResponse>("/api/v1/smith/conversations"),
   smithConversation: (id: number) => get<SmithConversationDetail>(`/api/v1/smith/conversations/${id}`),
+  smithMessageRate: (id: number, rating: 1 | -1 | 0) =>
+    post<{ id: number; rating: number }>(`/api/v1/smith/messages/${id}/rating`, { rating }),
   smithConversationDelete: (id: number) =>
     request<{ deleted: boolean }>(`/api/v1/smith/conversations/${id}`, { method: "DELETE" }),
   smithChat: (body: SmithChatRequest) => post<SmithChatResponse>("/api/v1/smith/chat", body),

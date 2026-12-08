@@ -817,8 +817,10 @@ func runHostMemory(_ context.Context, env *CheckEnv) Finding {
 	}
 }
 
-// runSwapPressure — swap on ForgeHost is zram, i.e. compressed RAM, so swap in use is memory pressure, not spare capacity (it held 7.6 GiB of tmpfs
-// scratch at 1.05:1 on 2026-11-17). Warn when more than infra.memory.swap_warn_bytes is in use; crit when it is exhausted.
+// runSwapPressure — swap on ForgeHost is zram, i.e. compressed RAM, so swap in use can be memory pressure (it held 7.6 GiB of tmpfs scratch at 1.05:1 on
+// 2026-11-17). But a full swap is also what idle processes' cold pages look like on a host with plenty free (2026-12-09: 7.9 of 8 GiB with 34 GiB
+// available and no swap traffic, rated critical). So the severity follows the host: warn when more than infra.memory.swap_warn_bytes is in use and
+// crit when it is exhausted, only while available host memory is inside the host_memory margin (or unknown); with room to spare it is ok.
 func runSwapPressure(_ context.Context, env *CheckEnv) Finding {
 	const id = "swap_pressure"
 	if env.Snap == nil {
@@ -835,6 +837,17 @@ func runSwapPressure(_ context.Context, env *CheckEnv) Finding {
 	gib := func(b int64) float64 { return round1(float64(b) / (1 << 30)) }
 	ev := map[string]any{"swap_used_bytes": m.SwapUsedBytes, "swap_total_bytes": m.SwapTotalBytes, "warn_bytes": warn}
 	params := map[string]any{"used_gib": gib(m.SwapUsedBytes), "total_gib": gib(m.SwapTotalBytes), "warn_gib": gib(warn)}
+	var floor, margin int64
+	if env.Cfg != nil {
+		floor, margin = env.Cfg().Memory.HostFloorBytes, env.Cfg().Memory.GrowthMarginBytes
+	}
+	if avail := env.Snap.Metrics.Ledger.HostAvail; avail > 0 && floor > 0 && avail >= floor+margin && m.SwapUsedBytes >= warn {
+		ev["host_avail_bytes"] = avail
+		params["avail_gib"] = gib(avail)
+		return Finding{CheckID: id, Severity: SeverityOK,
+			Summary:    fmt.Sprintf("%.1f GiB of swap in use, but %.1f GiB of host memory is available, so these are idle pages, not memory pressure", gib(m.SwapUsedBytes), gib(avail)),
+			SummaryKey: "checks.swap_pressure.ok_idle", Params: params, Evidence: ev}
+	}
 	switch {
 	case m.SwapUsedBytes >= m.SwapTotalBytes*95/100:
 		return Finding{CheckID: id, Severity: SeverityCrit,

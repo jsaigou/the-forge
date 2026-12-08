@@ -335,12 +335,15 @@ var scenarios = []scenario{
 		},
 	},
 	{
-		Name:        "manager_tool_error_degrades_honestly",
-		Role:        "manager",
-		User:        "What's the current disk usage on ForgeHost?",
+		Name: "manager_tool_error_degrades_honestly",
+		Role: "manager",
+		// The question must not be answerable from selfContextBlock (disk,
+		// memory, GTT, device-lost and gpu_hang are all in it), or the
+		// model answers without a tool and the error path is never reached.
+		User:        "How much swap is ForgeHost using right now?",
 		ExpectTools: []string{"run_check"},
 		Follow: &followUp{
-			ToolResult:  `{"error":"check timed out after 5s: journalctl unavailable"}`,
+			ToolResult:  `{"error":"check timed out after 5s: /proc/meminfo unreadable"}`,
 			MustMention: []string{"evidence insufficient"},
 		},
 	},
@@ -485,8 +488,17 @@ func main() {
 	requireIdle := flag.Bool("require-idle", true, "refuse to run unless the target slot is idle (requests_processing == 0)")
 	iKnowProd := flag.Bool("i-know-this-is-production", false, "override the production endpoint/model guard")
 	jsonOut := flag.String("json-out", "", "write the JSON result summary to this file instead of stderr")
+	live := flag.Bool("live", false, "ask the RUNNING smith real questions through POST /api/v1/smith/chat and score the finished conversations (tools, rounds, seconds, answer); ignores -model/-base-url (see live.go)")
+	smithURL := flag.String("smith-url", "http://127.0.0.1:5000", "-live: the dashboard URL smith is served from")
+	smithKey := flag.String("smith-key-file", "", "-live: file holding an operator API key (default ~/.config/forge/cli.key); the key is never printed")
+	liveOnly := flag.String("live-only", "", "-live: comma-separated question names to run (default all)")
 	roleFlag := flag.String("role", "all", "which scenario role(s) to run: \"all\" or a comma-separated list of executor,manager,auditor")
 	flag.Parse()
+	if *live {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+		defer stop()
+		os.Exit(runLive(ctx, *smithURL, *smithKey, time.Duration(*timeoutS)*time.Second, *liveOnly, *jsonOut))
+	}
 	maxTokensGlobal = *maxTokens
 	if *toolMode != "native" && *toolMode != "fenced" {
 		fmt.Fprintf(os.Stderr, "braineval: -tool-mode must be \"native\" or \"fenced\", got %q\n", *toolMode)

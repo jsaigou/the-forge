@@ -38,6 +38,7 @@ func TestSmithChatRoleGate(t *testing.T) {
 		{"GET", "/api/v1/smith/conversations/1"},
 		{"DELETE", "/api/v1/smith/conversations/1"},
 		{"POST", "/api/v1/smith/chat"},
+		{"POST", "/api/v1/smith/messages/1/rating"},
 		{"GET", "/api/v1/smith/settings"},
 		{"PUT", "/api/v1/smith/settings"},
 		{"POST", "/api/v1/smith/investigations/1/analyze"},
@@ -450,5 +451,54 @@ func TestSmithInvestigationAnalyze(t *testing.T) {
 	}
 	if linked != resp.ConversationID {
 		t.Errorf("linked conversation_id = %d, want %d", linked, resp.ConversationID)
+	}
+}
+
+func TestSmithMessageRating(t *testing.T) {
+	s, db, _ := serverWithSmith(t, authz.Identity{Name: "operator", Role: authz.RoleOperator})
+	conv := db.SQL()
+	res, err := conv.Exec(`INSERT INTO smith_conversations (title, tier, created_at, updated_at) VALUES ('t', 'reasoning', 1, 1)`)
+	if err != nil {
+		t.Fatalf("conversation: %v", err)
+	}
+	cid, _ := res.LastInsertId()
+	add := func(kind, content string) int64 {
+		r, err := conv.Exec(`INSERT INTO smith_messages (conversation_id, kind, content, created_at) VALUES (?, ?, ?, 1)`, cid, kind, content)
+		if err != nil {
+			t.Fatalf("message: %v", err)
+		}
+		id, _ := r.LastInsertId()
+		return id
+	}
+	answer, question := add("smith_reasoning", "no hang"), add("user", "is the gpu hung?")
+	post := func(id int64, body string) int {
+		return do(t, s, authedRequest("POST", "/api/v1/smith/messages/"+itoa(id)+"/rating", bytes.NewBufferString(body))).Code
+	}
+
+	if c := post(answer, `{"rating":-1}`); c != 200 {
+		t.Fatalf("rate bad = %d, want 200", c)
+	}
+	var detail smithConversationDetailResponse
+	decodeJSON(t, do(t, s, authedRequest("GET", "/api/v1/smith/conversations/"+itoa(cid), nil)).Body, &detail)
+	var got *int
+	for _, m := range detail.Messages {
+		if m.ID == answer {
+			got = m.Rating
+		}
+	}
+	if got == nil || *got != -1 {
+		t.Errorf("conversation shows rating %v, want -1", got)
+	}
+	if c := post(answer, `{"rating":0}`); c != 200 {
+		t.Errorf("clear = %d, want 200", c)
+	}
+	if c := post(answer, `{"rating":5}`); c != 422 {
+		t.Errorf("rating 5 = %d, want 422", c)
+	}
+	if c := post(question, `{"rating":1}`); c != 404 {
+		t.Errorf("rating the operator's own message = %d, want 404", c)
+	}
+	if c := post(424242, `{"rating":1}`); c != 404 {
+		t.Errorf("rating a missing message = %d, want 404", c)
 	}
 }

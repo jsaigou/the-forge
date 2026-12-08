@@ -502,6 +502,11 @@
     "web_research_on": "web research on",
     "missed_patterns_summary": "Questions smith had to think about ({{count}})"
   },
+  "smith_rating": {
+    "group": "Rate this answer",
+    "good": "Good answer",
+    "bad": "Bad answer"
+  },
   "dig_deeper_chip": {
     "button": "Dig deeper — ask a follow-up"
   },

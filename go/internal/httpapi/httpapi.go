@@ -649,6 +649,7 @@ func (s *Server) registerV1Routes(mux *http.ServeMux) {
 	// gate on POST/approve /actions above.
 	mux.Handle("GET /api/v1/smith/conversations", s.requireRole(authz.RoleOperator)(http.HandlerFunc(s.handleSmithConversationsList)))
 	mux.Handle("POST /api/v1/smith/conversations", s.requireRole(authz.RoleOperator)(http.HandlerFunc(s.handleSmithConversationCreate)))
+	mux.Handle("POST /api/v1/smith/messages/{id}/rating", s.requireRole(authz.RoleOperator)(http.HandlerFunc(s.handleSmithMessageRating)))
 	mux.Handle("GET /api/v1/smith/conversations/{id}", s.requireRole(authz.RoleOperator)(http.HandlerFunc(s.handleSmithConversationDetail)))
 	mux.Handle("DELETE /api/v1/smith/conversations/{id}", s.requireRole(authz.RoleOperator)(http.HandlerFunc(s.handleSmithConversationDelete)))
 	mux.Handle("POST /api/v1/smith/chat", s.requireRole(authz.RoleOperator)(http.HandlerFunc(s.handleSmithChat)))

@@ -17,9 +17,11 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -102,6 +104,41 @@ func (s *Server) handleSmithConversationDetail(w http.ResponseWriter, r *http.Re
 		return
 	}
 	writeJSON(w, http.StatusOK, smithConversationDetailResponse{Conversation: *conv, Messages: msgs})
+}
+
+type smithRatingBody struct {
+	Rating int `json:"rating"`
+}
+
+// handleSmithMessageRating records the operator's verdict on one of smith's answers (1 good, -1 bad, 0 clears it).
+func (s *Server) handleSmithMessageRating(w http.ResponseWriter, r *http.Request) {
+	if !s.smithOK(w) {
+		return
+	}
+	id, ok := parseID(r)
+	if !ok {
+		writeErrorCode(w, http.StatusBadRequest, "invalid_id", map[string]any{"resource": "message"}, "invalid message id")
+		return
+	}
+	var b smithRatingBody
+	if fields := decodeJSONBody(r, &b); fields != nil {
+		writeValidationError(w, fields)
+		return
+	}
+	if b.Rating < -1 || b.Rating > 1 {
+		writeValidationErrorCodes(w, map[string]string{"rating": "must be 1, -1 or 0"}, map[string]string{"rating": "invalid_rating"})
+		return
+	}
+	if err := s.deps.Smith.RateMessage(r.Context(), id, b.Rating); err != nil {
+		if errors.Is(err, smith.ErrNotRatable) {
+			writeErrorCode(w, http.StatusNotFound, "not_found", map[string]any{"resource": "answer"}, "answer not found")
+			return
+		}
+		writeErrorCode(w, http.StatusInternalServerError, "operation_failed", nil, "rating failed")
+		return
+	}
+	s.audit(r, identity(r).Name, "smith_message_rate", strconv.FormatInt(id, 10), strconv.Itoa(b.Rating))
+	writeJSON(w, http.StatusOK, map[string]any{"id": id, "rating": b.Rating})
 }
 
 // handleSmithConversationDelete deletes a conversation (messages cascade).
