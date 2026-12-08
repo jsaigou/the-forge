@@ -13,7 +13,7 @@ package smith
 //
 // Entities are derived from live config/catalog at classify time (§2.7: "the
 // catalog is derived, not enumerated"): check IDs from the registry, service
-// names from cfg.Ports + servicePortUnit, slot labels from sched.Status,
+// names from cfg.Ports, slot labels from sched.Status,
 // tracked binaries from smith.binaries.tracked, mesh service names from
 // smith.mesh.services (migration 0060 — deployment data, operator-edited;
 // the KB mesh table is no longer the classifier's entity source), and
@@ -219,19 +219,10 @@ func (s *Smith) unitToHealthEntity(unit string) string {
 		return "comfyui"
 	case "forge-daemon":
 		return "forge"
-	case "forge-embedding":
-		return "embedding"
-	case "forge-stt":
-		return "stt"
-	case "forge-aligner":
-		return "aligner"
 	case "forge-tts":
 		return "tts"
 	case "forge-a1", "forge-a2", "forge-a3", "forge-a4":
 		return strings.TrimPrefix(unit, "forge-")
-	}
-	if compressorUnitPattern.MatchString(unit) {
-		return "compressor"
 	}
 	return ""
 }
@@ -244,8 +235,6 @@ func checkIDToHealthEntity(checkID string) string {
 	switch checkID {
 	case "comfyui_health":
 		return "comfyui"
-	case "compressor_reachability":
-		return "compressor"
 	case "a0_reachability":
 		return "a0"
 	case "forge_self":
@@ -683,12 +672,11 @@ func aliasInList(list []entityAlias, alias string) bool {
 }
 
 // ── curated default entity lists (static aliases from the KB corpus + ─────
-// checks.go registry + propose.go servicePortUnit + execute.go restartAllowed)
+// checks.go registry + execute.go restartAllowed)
 
 func defaultHealthEntities() []entityAlias {
 	return []entityAlias{
 		{entity: "comfyui", aliases: []string{"comfyui", "comfy"}},
-		{entity: "compressor", aliases: []string{"compressor", "compressor proxy", "the proxies"}},
 		{entity: "a0", aliases: []string{"a0", "router", "the router"}},
 		{entity: "a1", aliases: []string{"a1", "primary", "the primary"}},
 		{entity: "a2", aliases: []string{"a2", "secondary", "the secondary"}},
@@ -697,7 +685,6 @@ func defaultHealthEntities() []entityAlias {
 		{entity: "embedding", aliases: []string{"embedding", "embeddings"}},
 		{entity: "stt", aliases: []string{"stt", "speech-to-text", "speech to text", "transcription"}},
 		{entity: "tts", aliases: []string{"tts", "text-to-speech", "text to speech"}},
-		{entity: "aligner", aliases: []string{"aligner", "the aligner"}},
 		{entity: "forge", aliases: []string{"forge", "daemon", "the daemon", "the db", "db ok"}},
 		{entity: "brain", aliases: []string{"brain", "smith's brain", "reasoning brain", "a model loaded", "model loaded for smith"}},
 		{entity: "gpu", aliases: []string{"gpu", "the gpu", "hang indicators", "gpu hang"}},
@@ -758,12 +745,8 @@ func defaultLogsEntities() []entityAlias {
 
 func defaultActionEntities() []entityAlias {
 	return []entityAlias{
-		{entity: "restart_forge-stt", aliases: []string{"stt", "forge-stt", "speech-to-text", "speech to text"}},
-		{entity: "restart_forge-embedding", aliases: []string{"embedding", "forge-embedding"}},
-		{entity: "restart_forge-aligner", aliases: []string{"aligner", "forge-aligner"}},
 		{entity: "restart_comfyui", aliases: []string{"comfyui", "ai-mode-comfyui", "comfy"}},
 		{entity: "restart_tts", aliases: []string{"tts", "forge-tts", "text-to-speech", "text to speech"}},
-		{entity: "restart_compressor", aliases: []string{"compressor", "compressor proxy", "headroom@local"}},
 		{entity: "restart_llama.cpp", aliases: []string{"llama.cpp", "model server", "inference server", "the llama server"}},
 		{entity: "unload_slot", aliases: []string{"slot a2", "the secondary", "a slot", "free up a slot"}},
 		{entity: "delete_comfyui_files", aliases: []string{"comfyui model", "unreferenced comfyui", "comfyui files"}},

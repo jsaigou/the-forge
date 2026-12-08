@@ -15,6 +15,8 @@ import (
 type Target struct {
 	Occupant string
 	Slot     string
+	// Kind is the member's engine kind, for a caller that has to shape a request to what that engine accepts.
+	Kind string
 	// BaseURL is http://127.0.0.1:<port> with no path; the caller appends the function's upstream path.
 	BaseURL string
 	// Port is the member's listening port.
@@ -110,7 +112,9 @@ func (m *Manager) leaseNamed(ctx context.Context, name string) (Target, error) {
 	if k, ok := KindByName(o.Kind); ok && k.FixedPort != 0 {
 		port = k.FixedPort
 	}
-	return m.leaseTarget(name, st.Slot, port)
+	tg, err := m.leaseTarget(name, st.Slot, port)
+	tg.Kind = o.Kind
+	return tg, err
 }
 
 // ResolveDuplex finds the duplex engine for one session (ADR-0029): the member named by name, or the function's default when name is empty. Unlike

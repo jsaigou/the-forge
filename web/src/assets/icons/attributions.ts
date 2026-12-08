@@ -57,6 +57,7 @@ export const ICON_ATTRIBUTIONS: IconAttribution[] = [
   {"slug":"talkstudio","source":"inline","sourceFile":"authored in vendor-icons.mjs","license":"in-repo","licenseUrl":"","projectUrl":""},
   {"slug":"tencent","source":"lobehub","sourceFile":"tencent-color.svg","license":"MIT","licenseUrl":"https://github.com/lobehub/lobe-icons/blob/master/LICENSE","projectUrl":"https://lobehub.com/icons"},
   {"slug":"uncensored","source":"inline","sourceFile":"authored in vendor-icons.mjs","license":"in-repo","licenseUrl":"","projectUrl":""},
+  {"slug":"video","source":"inline","sourceFile":"authored in vendor-icons.mjs","license":"in-repo","licenseUrl":"","projectUrl":""},
   {"slug":"vision","source":"inline","sourceFile":"authored in vendor-icons.mjs","license":"in-repo","licenseUrl":"","projectUrl":""},
   {"slug":"voicestudio","source":"inline","sourceFile":"authored in vendor-icons.mjs","license":"in-repo","licenseUrl":"","projectUrl":""},
   {"slug":"zhipu","source":"lobehub","sourceFile":"zhipu-color.svg","license":"MIT","licenseUrl":"https://github.com/lobehub/lobe-icons/blob/master/LICENSE","projectUrl":"https://lobehub.com/icons"},

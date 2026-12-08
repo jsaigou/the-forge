@@ -7,7 +7,7 @@ so a calling agent never has to reconcile multiple providers' credentials itself
 itself is consumer-agnostic; pointing a new agent/tool at it is a config-only change on the
 consumer's side, never a router change.
 
-Served by `forge-daemon.service` (the same Go binary as the dashboard and MCP surface) - no
+Served by `forge-daemon.service` (the same Go binary as the dashboard) - no
 separate process.
 
 ## Why This Exists

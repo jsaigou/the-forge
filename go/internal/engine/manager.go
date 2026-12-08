@@ -72,6 +72,12 @@ type Deps struct {
 	// specialist share of the memory partition (internal/memledger). Nil: nothing is declared.
 	SpecialistDeclaredBytes func() int64
 
+	// ReclaimableSpecialists lists the specialist-pool slots whose on-demand member may be unloaded now: running, idle past the pool's
+	// idle threshold, no request in flight and no lease held, least recently used first. FitPlan offers them as recovery when the loaded LLM
+	// slots and ComfyUI cannot free enough (the same rule the pool itself applies when another specialist needs the bay). Nil: nothing is
+	// reclaimable / no pool.
+	ReclaimableSpecialists func() []string
+
 	// ReservedBytes reports memory still owed to always-on specialist-pool members that are meant to be running but are not yet. It is
 	// subtracted from the free budget so an LLM load cannot starve a restarting specialist (ADR-0022). Nil = nothing is reserved.
 	ReservedBytes func() int64

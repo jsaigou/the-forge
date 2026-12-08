@@ -3,7 +3,7 @@
 package main
 
 // forge mint-key: mints a bearer key for an external consumer (a0/
-// router clients like OpenCode/LibreChat, or MCP-driven agents) against the
+// router clients like OpenCode/LibreChat) against the
 // real state DB. Ported gap: authz.Authorizer.MintKey has existed (fully
 // tested) since Phase 3, but nothing ever called it — no CLI subcommand,
 // no HTTP endpoint. migrate-v4 deliberately does not carry V4's bearer
@@ -31,7 +31,7 @@ func runMintKey(args []string) error {
 	fs := flag.NewFlagSet("mint-key", flag.ContinueOnError)
 	var (
 		dbPath  = fs.String("db", "/var/lib/forge/forge.db", "state SQLite database")
-		kind    = fs.String("kind", "", "key kind: forge (dashboard API), router (a0), or mcp")
+		kind    = fs.String("kind", "", "key kind: forge (dashboard API) or router (a0)")
 		name    = fs.String("name", "", "consumer name (e.g. opencode-examplehost) — re-minting the same name+kind rotates its key")
 		role    = fs.String("role", "", "RBAC role for a forge key: viewer, operator, or admin (required for -kind forge, ignored otherwise)")
 		display = fs.String("display-name", "", "preferred human-facing consumer label (slot attribution); optional")
@@ -55,9 +55,9 @@ func runMintKey(args []string) error {
 	case "router":
 		kk = authz.KindRouter
 	case "mcp":
-		kk = authz.KindMCP
+		return fmt.Errorf("-kind mcp is no longer supported: the MCP server was removed on 2026-12-03 (mint a router key for a0, or a forge key for the dashboard API; existing mcp keys can still be listed and revoked with `forge keys`)")
 	default:
-		return fmt.Errorf("-kind must be one of: forge, router, mcp (got %q)", *kind)
+		return fmt.Errorf("-kind must be one of: forge, router (got %q)", *kind)
 	}
 	var r authz.Role
 	if kk == authz.KindForge {

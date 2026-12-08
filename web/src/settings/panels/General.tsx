@@ -79,7 +79,6 @@ function DaemonStrip({ canAdmin }: { canAdmin: boolean }) {
             <>
               <label className="form-row">{t("general.daemon.dashboard_listen")}<input value={system.data.listen} disabled readOnly /></label>
               <label className="form-row">{t("general.daemon.a0_listen")}<input value={system.data.router_listen} disabled readOnly /></label>
-              <label className="form-row">{t("general.daemon.mcp_listen")}<input value={system.data.mcp_listen} disabled readOnly /></label>
             </>
           )}
         </div>

@@ -105,6 +105,7 @@
   "duplex_engine_off": "エンジン {{engine}} はオフ（{{reason}}）のため、会話を開始できません。エンジンタブでオンにしてください。",
   "duplex_lease_limit": "同時に準備中の会話が多すぎます。しばらくしてからもう一度お試しください。",
   "duplex_lease_gone": "この会話のエンジンが停止または再起動されました。新しい会話を始めてください。",
+  "duplex_load_blocked": "エンジン {{engine}} は現在読み込めません: {{reason}}。",
   "invalid_url": "http:// または https:// で始まる完全なURLを入力してください。",
   "too_many_items": "項目が多すぎます。",
   "too_many_attempts": "失敗した回数が多すぎます。数分待ってからもう一度お試しください。",

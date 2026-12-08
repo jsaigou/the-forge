@@ -583,7 +583,7 @@ func TestExecuteDispatchPerKind(t *testing.T) {
 		}
 	})
 
-	t.Run("restart_forge_unit success (non-compressor) -> done", func(t *testing.T) {
+	t.Run("restart_forge_unit success -> done", func(t *testing.T) {
 		db := openDB(t)
 		var restarted []string
 		s := New(Deps{
@@ -591,7 +591,7 @@ func TestExecuteDispatchPerKind(t *testing.T) {
 			RestartUnit: func(_ context.Context, unit string) error { restarted = append(restarted, unit); return nil },
 			Source:      buildSnapshotAt(fresh), Now: fixedNow(execAt), Logf: func(string, ...any) {},
 		})
-		id := seedApproved(t, s, KindRestartForgeUnit, RiskLow, mustJSON(t, restartUnitDetail{Unit: "forge-stt"}))
+		id := seedApproved(t, s, KindRestartForgeUnit, RiskLow, mustJSON(t, restartUnitDetail{Unit: "forge-comfyui"}))
 		s.executeAction(context.Background(), id)
 
 		a, err := s.GetAction(context.Background(), id)
@@ -601,30 +601,8 @@ func TestExecuteDispatchPerKind(t *testing.T) {
 		if a.Status != StatusDone {
 			t.Errorf("status = %s, want done (result=%+v)", a.Status, a.Result)
 		}
-		if len(restarted) != 1 || restarted[0] != "forge-stt" {
-			t.Errorf("restarted = %v, want [forge-stt]", restarted)
-		}
-	})
-
-	t.Run("restart_forge_unit compressor unit uses compressor_reachability verify", func(t *testing.T) {
-		db := openDB(t)
-		s := New(Deps{
-			Store: db, Cfg: func() *config.Config { return &config.Config{} },
-			RestartUnit: func(context.Context, string) error { return nil },
-			Source:      buildSnapshotAt(fresh), Now: fixedNow(execAt), Logf: func(string, ...any) {},
-		})
-		id := seedApproved(t, s, KindRestartForgeUnit, RiskLow, mustJSON(t, restartUnitDetail{Unit: "headroom@local"}))
-		s.executeAction(context.Background(), id)
-
-		a, err := s.GetAction(context.Background(), id)
-		if err != nil {
-			t.Fatalf("GetAction: %v", err)
-		}
-		if a.Status != StatusDone {
-			t.Errorf("status = %s, want done", a.Status)
-		}
-		if len(a.Result.Verify) != 1 || a.Result.Verify[0].CheckID != "compressor_reachability" {
-			t.Errorf("verify = %+v, want exactly headroom_health", a.Result.Verify)
+		if len(restarted) != 1 || restarted[0] != "forge-comfyui" {
+			t.Errorf("restarted = %v, want [forge-comfyui]", restarted)
 		}
 	})
 
@@ -655,7 +633,7 @@ func TestExecuteDispatchPerKind(t *testing.T) {
 		db := openDB(t)
 		s := New(Deps{Store: db, Cfg: func() *config.Config { return &config.Config{} },
 			Source: buildSnapshotAt(fresh), Now: fixedNow(execAt), Logf: func(string, ...any) {}})
-		id := seedApproved(t, s, KindRestartForgeUnit, RiskLow, mustJSON(t, restartUnitDetail{Unit: "forge-stt"}))
+		id := seedApproved(t, s, KindRestartForgeUnit, RiskLow, mustJSON(t, restartUnitDetail{Unit: "forge-comfyui"}))
 		s.executeAction(context.Background(), id)
 
 		a, err := s.GetAction(context.Background(), id)
@@ -1029,25 +1007,25 @@ func TestRestartAllowlist(t *testing.T) {
 		cfg  *config.Config
 		want bool
 	}{
-		{"forge-stt allowed", "forge-stt", cfg, true},
-		{"forge-embedding allowed", "forge-embedding", cfg, true},
-		{"forge-aligner allowed", "forge-aligner", cfg, true},
+		{"retired forge-stt denied", "forge-stt", cfg, false},
+		{"retired forge-embedding denied", "forge-embedding", cfg, false},
+		{"retired forge-aligner denied", "forge-aligner", cfg, false},
 		{"tts unit allowed", "forge-tts", cfg, true},
 		{"forge-comfyui allowed", "forge-comfyui", cfg, true},
-		{"headroom@ template allowed", "headroom@local", cfg, true},
-		{"headroom@ deepseek allowed", "headroom@deepseek", cfg, true},
-		{"legacy compressor- allowed", "headroom-local", cfg, true},
-		{"forge-compress@ local allowed", "forge-compress@local", cfg, true},
-		{"forge-compress@ external allowed", "forge-compress@external", cfg, true},
+		{"retired headroom@ template denied", "headroom@local", cfg, false},
+		{"retired headroom@ deepseek denied", "headroom@deepseek", cfg, false},
+		{"retired legacy compressor- denied", "headroom-local", cfg, false},
+		{"retired forge-compress@ local denied", "forge-compress@local", cfg, false},
+		{"retired forge-compress@ external denied", "forge-compress@external", cfg, false},
 		{"forge-compress with no @ denied", "forge-compress-local", cfg, false},
 		{"service-mode unit allowed", "ai-mode-comfyui-custom", cfg, true},
 		{"forge-daemon denied", "forge-daemon", cfg, false},
 		{"slot unit denied", "forge-a1", cfg, false},
 		{"other slot unit denied", "forge-a2", cfg, false},
 		{"unknown unit denied", "nginx", cfg, false},
-		{"dotted unit denied (injection guard)", "forge-stt.service", cfg, false},
-		{"path unit denied (injection guard)", "forge-stt/../evil", cfg, false},
-		{"shell injection denied", "forge-stt; rm -rf /", cfg, false},
+		{"dotted unit denied (injection guard)", "forge-comfyui.service", cfg, false},
+		{"path unit denied (injection guard)", "forge-comfyui/../evil", cfg, false},
+		{"shell injection denied", "forge-comfyui; rm -rf /", cfg, false},
 		{"empty unit denied", "", cfg, false},
 		{"nil cfg denied even for otherwise-injection-free name", "nginx", nil, false},
 	}

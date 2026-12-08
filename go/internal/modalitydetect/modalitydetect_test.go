@@ -414,3 +414,17 @@ func TestReconcileRedetectsExistingModel(t *testing.T) {
 		t.Errorf("model update = %v, want [text vision audio]", got)
 	}
 }
+
+func TestParseRadInfoVideo(t *testing.T) {
+	const video = "  video_preprocessor.patch_size  16\n"
+	if got := ParseRadInfoMeta("  radiance.encoder  vision\n" + video); !reflect.DeepEqual(got, []string{"vision", "video"}) {
+		t.Errorf("vision tower with video settings = %v, want vision, video", got)
+	}
+	if got := ParseRadInfoMeta("  radiance.encoder  vision\n"); !reflect.DeepEqual(got, []string{"vision"}) {
+		t.Errorf("vision tower alone = %v, want vision", got)
+	}
+	// Without a vision tower the settings alone mean nothing.
+	if got := ParseRadInfoMeta(video); len(got) != 0 {
+		t.Errorf("video settings without a tower = %v, want none", got)
+	}
+}

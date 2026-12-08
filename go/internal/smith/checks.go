@@ -172,6 +172,8 @@ type CheckEnv struct {
 	// ComfyUIUnit is the resolved smith.comfyui.unit setting (the systemd
 	// unit comfyui_health checks — "" when unset).
 	ComfyUIUnit string
+	// DuplexUnit is the resolved smith.duplex.unit setting: the systemd unit of the forge-duplex transport ("" when unset).
+	DuplexUnit string
 	// ComfyUIPort is parsed from smith.comfyui.url — comfyui_health's port
 	// dial target. 0 when the URL is empty/unparseable/portless.
 	ComfyUIPort int
@@ -192,10 +194,33 @@ type CheckEnv struct {
 	LauncherDir string
 	ReadFile    func(path string) ([]byte, error)
 	// Host, CwsrPath and RadianceBuildEnv are radiance_host_prereqs' inputs: filesystem/environment access (nil = the host's), the amdgpu cwsr_enable
-	// parameter path ("" = the default, unverified on the host) and the per-build launch_env reader (nil = no build has a launch environment).
+	// parameter path ("" = the default, unverified on the host) and the per-build launch_env reader (nil = the launch_env stored on the catalog's builds, the production path).
 	Host             HostFS
 	CwsrPath         string
 	RadianceBuildEnv BuildLaunchEnvReader
+	// LdConfPath is where radiance_rocm starts reading the dynamic linker's search-path configuration ("" = /etc/ld.so.conf).
+	LdConfPath string
+	// EvalSymlinks resolves a path's symlinks for radiance_rocm's "is this the expected ROCm tree" comparison (nil = filepath.EvalSymlinks; an error
+	// falls back to the cleaned path).
+	EvalSymlinks func(string) (string, error)
+	// ReadELFDeps reads the library search path and needed libraries of an engine binary (nil = the real debug/elf reader): radiance_rocm's seam.
+	ReadELFDeps func(path string) (ELFDeps, error)
+	// SlotConfigDir is where `forge slot-exec` writes a Radiance 2.x slot's settings file ("" = slotexec.DefaultConfigDir): radiance2_launch's input.
+	SlotConfigDir string
+
+	// PoolMembers is the Deps seam of the same name (nil = the specialist pool is not up) and Occupants lists the pool's occupants (nil = the store's):
+	// duplex_readiness' inputs.
+	PoolMembers func(ctx context.Context) []PoolMember
+	Occupants   func(ctx context.Context) ([]store.Occupant, error)
+
+	// ArtifactRevisions is the resolved smith.artifact_revisions setting, HashCache the persisted hashes and HashFile the hasher
+	// (nil = a real sequential sha256 read): radiance_artifacts and radiance_artifact_hash's inputs.
+	ArtifactRevisions []ArtifactRevision
+	// ArtifactRevisionsErr is why smith.artifact_revisions could not be read (nil = read, or unset). With it set an empty ArtifactRevisions means
+	// "unknown", and radiance_artifacts says it cannot verify instead of passing.
+	ArtifactRevisionsErr error
+	HashCache            HashCache
+	HashFile             func(ctx context.Context, path string) (string, error)
 
 	// Logf is the shared diagnostic logger (Smith.logf, copied through
 	// unchanged) — lets the free-function propose* helpers in propose.go
@@ -264,13 +289,33 @@ var registry = []Check{
 		Run: runSlotLaunchMatchesCatalog,
 	},
 	{
-		ID: "launcher_matches_embedded", Name: "Installed slot launcher vs embedded shim", Category: CategorySlots, Fast: true,
+		ID: "launcher_matches_embedded", Name: "Installed launchers vs embedded copies", Category: CategorySlots, Fast: true,
 		Run: runLauncherMatchesEmbedded,
 	},
 	{
 		ID: "radiance_host_prereqs", Name: "Radiance host prerequisites", Category: CategoryConfig, Fast: false,
 		Skip: radianceNotInUse,
 		Run:  runRadianceHostPrereqs,
+	},
+	{
+		ID: "radiance2_launch", Name: "Radiance 2.x settings file vs launch row", Category: CategorySlots, Fast: true,
+		Run: runRadiance2Launch,
+	},
+	{
+		ID: "radiance_rocm", Name: "Radiance ROCm toolchain", Category: CategoryConfig, Fast: false,
+		Skip: radianceNotInUse,
+		Run:  runRadianceRocm,
+	},
+	{
+		ID: "radiance_artifacts", Name: "Radiance weight files", Category: CategoryStorage, Fast: false,
+		Skip: radianceNotInUse,
+		Run:  runRadianceArtifacts,
+	},
+	{
+		ID: "radiance_artifact_hash", Name: "Radiance weight file revisions (reads every file)", Category: CategoryStorage, Fast: false,
+		Skip:       radianceNotInUse,
+		Run:        runRadianceArtifactHash,
+		ManualOnly: true,
 	},
 	{
 		ID: "capability_tier_coverage", Name: "Performance-class coverage", Category: CategoryConfig, Fast: true,
@@ -297,6 +342,10 @@ var registry = []Check{
 		Run: runSpecialistPool,
 	},
 	{
+		ID: "duplex_readiness", Name: "Duplex engine could load on demand", Category: CategoryServices, Fast: true,
+		Run: runDuplexReadiness,
+	},
+	{
 		ID: "speech_readiness", Name: "Speech readiness", Category: CategoryServices, Fast: true,
 		Run: runSpeechReadiness,
 	},
@@ -307,18 +356,6 @@ var registry = []Check{
 	{
 		ID: "a0_reachability", Name: "a0 reachability", Category: CategoryNetwork, Fast: false,
 		Run: runA0Reachability,
-	},
-	{
-		ID: "compressor_reachability", Name: "Compressor per-proxy reachability", Category: CategoryNetwork, Fast: false,
-		Run: runCompressorReachability,
-	},
-	{
-		ID: "compressor_health", Name: "Compressor resource health", Category: CategoryMemory, Fast: false,
-		Run: runCompressorHealth,
-	},
-	{
-		ID: "compressor_failopen", Name: "Compressor fail-open rate", Category: CategoryServices, Fast: false,
-		Run: runCompressorFailOpen,
 	},
 	{
 		ID: "brain_resolvable", Name: "smith brain resolvable", Category: CategoryConfig, Fast: false,
@@ -392,6 +429,10 @@ func registryCheckIDSet() map[string]bool {
 
 // checkEnv builds the per-sweep read environment.
 func (s *Smith) checkEnv(ctx context.Context) *CheckEnv {
+	revisions, revisionsErr := s.artifactRevisionsRead(ctx)
+	if revisionsErr != nil {
+		s.logf("smith.artifact_revisions could not be read: %v", revisionsErr)
+	}
 	env := &CheckEnv{
 		Snap:        s.snapshot(),
 		Catalog:     s.d.Catalog,
@@ -414,6 +455,7 @@ func (s *Smith) checkEnv(ctx context.Context) *CheckEnv {
 		BinariesEnabled: s.BinariesEnabled(ctx),
 
 		SpecialistProblems:    s.d.SpecialistProblems,
+		PoolMembers:           s.d.PoolMembers,
 		SpeechReport:          s.d.SpeechReport,
 		JournalErrors:         s.d.JournalErrors,
 		KernelJournal:         s.d.KernelJournal,
@@ -427,7 +469,14 @@ func (s *Smith) checkEnv(ctx context.Context) *CheckEnv {
 		ComfyUIUnit:    s.ComfyUIUnit(ctx),
 		ComfyUIPort:    urlPort(s.ComfyUIURL(ctx)),
 
+		ArtifactRevisions:    revisions,
+		ArtifactRevisionsErr: revisionsErr,
+		DuplexUnit:           s.DuplexUnit(ctx),
+
 		Logf: s.logf,
+	}
+	if s.d.Settings != nil {
+		env.HashCache = settingsHashCache{s: s.d.Settings}
 	}
 	if env.BinariesEnabled {
 		env.TrackedBinaries = s.TrackedBinaries(ctx)
@@ -1426,241 +1475,6 @@ func runA0Reachability(ctx context.Context, env *CheckEnv) Finding {
 		SummaryKey: "checks.a0_reachability.ok",
 		Params:     map[string]any{"port": port, "latency_ms": latencyMS},
 		Evidence:   ev}
-}
-
-// runCompressorReachability — per-proxy health (docs/v5-smith.md §4.2, FR3):
-// reproduces the 2026-07-29 black-hole failure mode as coded detection. For
-// every registered, non-orphaned proxy row: the observed unit must be
-// active AND the proxy's port must answer a direct loopback dial — proxy
-// ports are dynamic rows, absent from the collector's configured-ports map,
-// so Snap.Ports cannot be used here. When no store is wired, falls back to
-// scanning the snapshot for forge-compress@* units.
-func runCompressorReachability(ctx context.Context, env *CheckEnv) Finding {
-	const id = "compressor_reachability"
-	if env.Snap == nil {
-		return skipFinding(id, "no collector snapshot")
-	}
-
-	type proxyState struct {
-		Service string `json:"service"`
-		Unit    string `json:"unit"`
-		Port    int    `json:"port"`
-		Active  bool   `json:"active"`
-		PortUp  bool   `json:"port_up"`
-	}
-	states := []proxyState{}
-
-	if env.Store != nil {
-		ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		proxies, err := env.Store.Routing().Proxies(ctx)
-		cancel()
-		if err != nil {
-			return skipFinding(id, "proxy list unavailable: "+err.Error())
-		}
-		for _, p := range proxies {
-			if !p.OrphanedAt.IsZero() {
-				continue
-			}
-			st := proxyState{Service: p.Service, Unit: p.Unit, Port: p.Port}
-			if u, ok := env.Snap.Units[p.Unit]; ok {
-				st.Active = u.Active()
-			}
-			if p.Port > 0 && env.Dial != nil {
-				st.PortUp = env.Dial(p.Port)
-			}
-			states = append(states, st)
-		}
-	} else {
-		// Fallback: whatever compressor units the collector observed.
-		for unit, u := range env.Snap.Units {
-			if !strings.HasPrefix(unit, "forge-compress@") {
-				continue
-			}
-			states = append(states, proxyState{Service: unit, Unit: unit, Active: u.Active()})
-		}
-		sort.Slice(states, func(i, j int) bool { return states[i].Unit < states[j].Unit })
-	}
-
-	if len(states) == 0 {
-		return Finding{CheckID: id, Severity: SeverityOK,
-			Summary:    "no compressor proxies registered",
-			SummaryKey: "checks.compressor_reachability.none",
-			Evidence:   map[string]any{"proxies": states}}
-	}
-
-	down := []proxyState{}
-	for _, st := range states {
-		if !st.Active || (st.Port > 0 && !st.PortUp) {
-			down = append(down, st)
-		}
-	}
-	ev := map[string]any{"proxies": states, "down": down}
-	if len(down) > 0 {
-		return Finding{CheckID: id, Severity: SeverityWarn,
-			Summary:    fmt.Sprintf("%d of %d compressor prox(ies) unhealthy — remote routing may black-hole", len(down), len(states)),
-			SummaryKey: "checks.compressor_reachability.unhealthy",
-			Params:     map[string]any{"down": len(down), "total": len(states)},
-			Evidence:   ev, KBRefs: []string{"pitfalls:compressor-black-hole"}}
-	}
-	return Finding{CheckID: id, Severity: SeverityOK,
-		Summary:    fmt.Sprintf("all %d compressor prox(ies) healthy", len(states)),
-		SummaryKey: "checks.compressor_reachability.ok",
-		Params:     map[string]any{"count": len(states)},
-		Evidence:   ev}
-}
-
-// runCompressorHealth — resource health (Sprint 4, resource bounding +
-// monitoring, docs/v5-headroom-replacement.md): a distinct check from
-// compressor_reachability above, deliberately not a rewrite of it —
-// compressor_reachability is reachability only (unit active + port dial),
-// same one-check-one-concern
-// pattern as gtt_ceiling vs. disk_space. This one reads each non-orphaned
-// proxy's compressor_samples window and applies ClassifyCompressorHealth
-// (compressor_health.go) — the same judgment the Dashboard's Compressor tile
-// applies, so the two surfaces never disagree.
-func runCompressorHealth(ctx context.Context, env *CheckEnv) Finding {
-	const id = "compressor_health"
-	if env.Store == nil {
-		return skipFinding(id, "no store")
-	}
-	compressors := env.Store.Compressors()
-	if compressors == nil {
-		return skipFinding(id, "compressor samples unavailable")
-	}
-
-	pctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	proxies, err := env.Store.Routing().Proxies(pctx)
-	cancel()
-	if err != nil {
-		return skipFinding(id, "proxy list unavailable: "+err.Error())
-	}
-
-	windowHours := env.Thresholds.CompressorRSSWindowHours
-	if windowHours <= 0 {
-		windowHours = DefaultThresholds().CompressorRSSWindowHours
-	}
-	since := time.Now().Add(-time.Duration(windowHours * float64(time.Hour)))
-
-	type proxyHealth struct {
-		Service      string  `json:"service"`
-		Status       string  `json:"status"`
-		RSSBytes     int64   `json:"rss_bytes,omitempty"`
-		RSSGrowthPct float64 `json:"rss_growth_pct,omitempty"`
-		RestartDelta int64   `json:"restart_delta,omitempty"`
-	}
-	var results []proxyHealth
-	var warn []proxyHealth
-	for _, p := range proxies {
-		if !p.OrphanedAt.IsZero() {
-			continue
-		}
-		rctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		samples, err := compressors.Range(rctx, p.Service, since)
-		cancel()
-		if err != nil {
-			continue // best-effort per proxy — one read failure doesn't sink the whole check
-		}
-		result := ClassifyCompressorHealth(samples, env.Thresholds)
-		ph := proxyHealth{
-			Service: p.Service, Status: result.Status,
-			RSSBytes: result.WindowEnd.RSSBytes, RSSGrowthPct: result.RSSGrowthPct,
-			RestartDelta: result.RestartDelta,
-		}
-		results = append(results, ph)
-		if result.Status == "restarting" || result.Status == "memory_growth" {
-			warn = append(warn, ph)
-		}
-	}
-
-	if len(results) == 0 {
-		return Finding{CheckID: id, Severity: SeverityOK,
-			Summary:    "no compressor proxies registered",
-			SummaryKey: "checks.compressor_health.none",
-			Evidence:   map[string]any{"proxies": results}}
-	}
-
-	ev := map[string]any{"proxies": results, "window_hours": windowHours}
-	if len(warn) > 0 {
-		return Finding{CheckID: id, Severity: SeverityWarn,
-			Summary:    fmt.Sprintf("%d of %d compressor(s) show leak-shaped growth or restart churn over %.0fh", len(warn), len(results), windowHours),
-			SummaryKey: "checks.compressor_health.growth",
-			Params:     map[string]any{"warn": len(warn), "total": len(results), "hours": windowHours},
-			Evidence:   ev}
-	}
-	return Finding{CheckID: id, Severity: SeverityOK,
-		Summary:    fmt.Sprintf("all %d compressor(s) resource-healthy over %.0fh", len(results), windowHours),
-		SummaryKey: "checks.compressor_health.ok",
-		Params:     map[string]any{"count": len(results), "hours": windowHours},
-		Evidence:   ev}
-}
-
-// runCompressorFailOpen computes the per-proxy fail-open rate over a 1-hour
-// rolling window. Fail-open rate = fail_open_total / (requests + timeout +
-// canceled). When the rate crosses the CompressorFailOpenWarnPct threshold,
-// the check emits a warn finding — the proposer then proposes raising the
-// fail-open budget (proposeFailOpenBudgetIncrease in propose.go).
-func runCompressorFailOpen(ctx context.Context, env *CheckEnv) Finding {
-	const id = "compressor_failopen"
-	if env.Store == nil {
-		return skipFinding(id, "no store")
-	}
-
-	threshold := env.Thresholds.CompressorFailOpenWarnPct
-	if threshold <= 0 {
-		threshold = DefaultThresholds().CompressorFailOpenWarnPct
-	}
-
-	pctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	summaries, err := env.Store.Routing().SavingsSummary(pctx, time.Now().Add(-time.Hour))
-	if err != nil {
-		return Finding{CheckID: id, Severity: SeverityInfo,
-			Summary: "failed to read savings: " + err.Error()}
-	}
-
-	type proxyResult struct {
-		Service     string  `json:"service"`
-		FailOpenPct float64 `json:"fail_open_pct"`
-		FailOpens   int64   `json:"fail_opens"`
-		Requests    int64   `json:"requests"`
-	}
-	var warn []proxyResult
-	var ok []proxyResult
-
-	for svc, s := range summaries {
-		total := s.Requests + s.RequestsTimeout + s.RequestsCanceled
-		if total == 0 {
-			continue // no traffic — skip
-		}
-		pct := float64(s.FailOpenTotal) / float64(total) * 100
-		result := proxyResult{Service: svc, FailOpenPct: pct, FailOpens: s.FailOpenTotal, Requests: total}
-		if pct >= threshold {
-			warn = append(warn, result)
-		} else {
-			ok = append(ok, result)
-		}
-	}
-
-	if len(warn) > 0 {
-		ev := map[string]any{"warn": warn, "ok": ok, "threshold_pct": threshold}
-		return Finding{CheckID: id, Severity: SeverityWarn,
-			Summary:    fmt.Sprintf("%d of %d compressor(s) exceed %.0f%% fail-open rate over 1h", len(warn), len(warn)+len(ok), threshold),
-			SummaryKey: "checks.compressor_failopen.exceeded",
-			Params:     map[string]any{"warn": len(warn), "total": len(warn) + len(ok), "threshold": threshold},
-			Evidence:   ev}
-	}
-
-	n := len(ok)
-	if n == 0 {
-		return Finding{CheckID: id, Severity: SeverityOK,
-			Summary:    "no compressor proxies with traffic in the last hour",
-			SummaryKey: "checks.compressor_failopen.no_traffic"}
-	}
-	return Finding{CheckID: id, Severity: SeverityOK,
-		Summary:    fmt.Sprintf("all %d compressor(s) below %.0f%% fail-open rate over 1h", n, threshold),
-		SummaryKey: "checks.compressor_failopen.ok",
-		Params:     map[string]any{"count": n, "threshold": threshold},
-		Evidence:   map[string]any{"ok": ok, "threshold_pct": threshold}}
 }
 
 // runBrainResolvable confirms smith.model currently resolves to a local

@@ -100,6 +100,18 @@ SERVICE_USER="$ME"
 printf 'ExecStart=%s --flag \\\n' "$BIN/ffmpeg" >"$T/p.unit"; printf 'ExecStart=/nowhere/server\n' >"$T/q.unit"
 unit_program_present "$T/p.unit" && ! unit_program_present "$T/q.unit"; check "units whose program is missing are told apart" $?
 
+# ── the pool launcher and the models folder ───────────────────────────────────
+PL="$REPO/systemd/start-pool.sh"; ENGINE_ROOT="$T/root"
+reset; render_pool_launcher "$PL" "$T/pool.sh" "/var/lib/forge/models" && grep -qxF "EXTRA_MODEL_ROOT='/var/lib/forge/models'" "$T/pool.sh" && bash -n "$T/pool.sh"
+check "a models folder outside the engine root is written into the launcher" $?
+[[ "$(wc -l <"$T/pool.sh")" == "$(wc -l <"$PL")" ]]; check "nothing else in the launcher changes" $?
+reset; render_pool_launcher "$PL" "$T/pool.sh" "$ENGINE_ROOT/models" && cmp -s "$PL" "$T/pool.sh"; check "a models folder under the engine root needs no change" $?
+reset; render_pool_launcher "$PL" "$T/pool.sh" "/mnt/big disk/models" && grep -qxF "EXTRA_MODEL_ROOT='/mnt/big disk/models'" "$T/pool.sh"; check "a folder name with a space is kept whole" $?
+for bad in "relative/models" "/" "/a/../b" "/a'b" '/a$b' '/a\b' ""; do
+    reset; render_pool_launcher "$PL" "$T/pool.sh" "$bad" && cmp -s "$PL" "$T/pool.sh" && has "warn: "
+    check "an unusable models folder (${bad}) is not written, with a warning" $?
+done
+
 # ── the model slot launchers ──────────────────────────────────────────────────
 LS="$REPO/go/internal/smith/launchers"; LD="$T/launchers"; mkdir -p "$LD"
 reset; install_slot_launchers "$LS" "$LD"

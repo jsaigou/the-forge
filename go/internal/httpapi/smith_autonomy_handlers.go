@@ -135,7 +135,7 @@ func (s *Server) handleSmithAutonomyPut(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		// No bearer bypass here — unlike requireAssurance's blanket one for
-		// ordinary a0/MCP traffic, escalating smith's standing autonomy is at
+		// ordinary a0 traffic, escalating smith's standing autonomy is at
 		// least as sensitive as key management (#37's requireStrictAssurance
 		// carve-out), since it's the switch that lets smith execute
 		// system-modifying procedures unattended. Every identity is

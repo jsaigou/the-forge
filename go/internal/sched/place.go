@@ -36,12 +36,13 @@ import (
 // larger than the whole box) from "retry as conditions change" (idle
 // thresholds crossing, reservations opening, busy slots draining).
 type placement struct {
-	slot       string
-	evict      []string
-	evictComfy bool
-	message    string
-	terminal   bool
-	reason     RefusalReason
+	slot             string
+	evict            []string
+	evictSpecialists []string
+	evictComfy       bool
+	message          string
+	terminal         bool
+	reason           RefusalReason
 }
 
 // RefusalReason classifies why place() could not place a model right now,
@@ -55,19 +56,20 @@ type placement struct {
 type RefusalReason string
 
 const (
-	ReasonFitProbeFailed         RefusalReason = "fit_probe_failed"
-	ReasonModelTooLarge          RefusalReason = "model_too_large"
-	ReasonReservationActive      RefusalReason = "reservation_active"
-	ReasonReservationSoon        RefusalReason = "reservation_soon"
-	ReasonIdleThresholdNotMet    RefusalReason = "idle_threshold_not_met"
-	ReasonActivityUnknown        RefusalReason = "activity_unknown"
-	ReasonComfyEvictionDisabled  RefusalReason = "comfyui_eviction_disabled"
-	ReasonComfyReservationActive RefusalReason = "comfyui_reservation_active"
-	ReasonComfyReservationSoon   RefusalReason = "comfyui_reservation_soon"
-	ReasonComfyNotConfigured     RefusalReason = "comfyui_not_configured"
-	ReasonComfyBusy              RefusalReason = "comfyui_busy"
-	ReasonNoEvictableReserved    RefusalReason = "no_evictable_slot_reserved"
-	ReasonNoEvictableIdle        RefusalReason = "no_evictable_slot_idle"
+	ReasonFitProbeFailed          RefusalReason = "fit_probe_failed"
+	ReasonModelTooLarge           RefusalReason = "model_too_large"
+	ReasonReservationActive       RefusalReason = "reservation_active"
+	ReasonReservationSoon         RefusalReason = "reservation_soon"
+	ReasonIdleThresholdNotMet     RefusalReason = "idle_threshold_not_met"
+	ReasonActivityUnknown         RefusalReason = "activity_unknown"
+	ReasonComfyEvictionDisabled   RefusalReason = "comfyui_eviction_disabled"
+	ReasonComfyReservationActive  RefusalReason = "comfyui_reservation_active"
+	ReasonComfyReservationSoon    RefusalReason = "comfyui_reservation_soon"
+	ReasonComfyNotConfigured      RefusalReason = "comfyui_not_configured"
+	ReasonComfyBusy               RefusalReason = "comfyui_busy"
+	ReasonSpecialistNotConfigured RefusalReason = "specialist_eviction_not_configured"
+	ReasonNoEvictableReserved     RefusalReason = "no_evictable_slot_reserved"
+	ReasonNoEvictableIdle         RefusalReason = "no_evictable_slot_idle"
 )
 
 // Placement is the exported mirror of placement — a non-mutating feasibility
@@ -79,17 +81,18 @@ const (
 // thresholds crossing, reservations opening, busy slots draining) — see
 // RefusalReason's doc comment for the full code set.
 type Placement struct {
-	Slot       string
-	Evict      []string
-	EvictComfy bool
-	Message    string
-	Terminal   bool
-	Reason     RefusalReason
+	Slot             string
+	Evict            []string
+	EvictSpecialists []string
+	EvictComfy       bool
+	Message          string
+	Terminal         bool
+	Reason           RefusalReason
 }
 
 func (p placement) export() Placement {
 	return Placement{
-		Slot: p.slot, Evict: p.evict, EvictComfy: p.evictComfy,
+		Slot: p.slot, Evict: p.evict, EvictSpecialists: p.evictSpecialists, EvictComfy: p.evictComfy,
 		Message: p.message, Terminal: p.terminal, Reason: p.reason,
 	}
 }
@@ -249,7 +252,7 @@ func (c *Core) place(ctx context.Context, model, target string, cfg Config, rese
 	// terminal while that path exists.
 	var memEvict []string
 	if !plan.Fits {
-		if len(plan.Evict) == 0 && !plan.EvictComfyUI {
+		if len(plan.Evict) == 0 && !plan.EvictComfyUI && len(plan.EvictSpecialists) == 0 {
 			return placement{message: plan.Message, terminal: true, reason: ReasonModelTooLarge}
 		}
 		for _, s := range plan.Evict {
@@ -273,6 +276,15 @@ func (c *Core) place(ctx context.Context, model, target string, cfg Config, rese
 			}
 			memEvict = append(memEvict, s)
 		}
+	}
+
+	// Idle on-demand specialists the engine offered as recovery. The pool already gated them (idle, no request in flight, no lease), so
+	// there is nothing further to check here; the scheduler executes the unload after the slot evictions. Without the seam nothing can act,
+	// so that proposal is a structural refusal, like ComfyUI with no service configured.
+	specEvict := plan.EvictSpecialists
+	if len(specEvict) > 0 && (c.d.Specialist == nil || c.d.Specialist.Unload == nil) {
+		return placement{terminal: true, reason: ReasonSpecialistNotConfigured, message: fmt.Sprintf(
+			"not enough VRAM to load %s: idle specialist(s) %v would free the needed memory but specialist eviction is not wired", model, specEvict)}
 	}
 
 	// ComfyUI gating: the plan only proposes it when slots alone cannot
@@ -329,13 +341,13 @@ func (c *Core) place(ctx context.Context, model, target string, cfg Config, rese
 					"%s must be evicted but is protected by an upcoming reservation", target))
 			}
 		}
-		return placement{slot: target, evict: append([]string{target}, memEvict...), evictComfy: evictComfy}
+		return placement{slot: target, evict: append([]string{target}, memEvict...), evictSpecialists: specEvict, evictComfy: evictComfy}
 	}
 
 	// Free choice: prefer any free bay, one that was not just emptied first (engine.SlotOrderer).
 	for _, s := range engine.LoadOrderOf(c.d.Engine, c.d.Engine.Slots()) {
 		if free(s) {
-			return placement{slot: s, evict: memEvict, evictComfy: evictComfy}
+			return placement{slot: s, evict: memEvict, evictSpecialists: specEvict, evictComfy: evictComfy}
 		}
 	}
 
@@ -344,7 +356,7 @@ func (c *Core) place(ctx context.Context, model, target string, cfg Config, rese
 	// is stopping for memory and its stop alone closes the gap (the plan
 	// named no slot; any bay opening after the evictions works).
 	if len(memEvict) > 0 {
-		return placement{slot: memEvict[0], evict: memEvict, evictComfy: evictComfy}
+		return placement{slot: memEvict[0], evict: memEvict, evictSpecialists: specEvict, evictComfy: evictComfy}
 	}
 
 	// Memory fits but every bay is occupied: evict exactly one slot.
@@ -369,7 +381,7 @@ func (c *Core) place(ctx context.Context, model, target string, cfg Config, rese
 			ii, jj := c.idleEligible(candidates[i], cfg.IdleUnloadS), c.idleEligible(candidates[j], cfg.IdleUnloadS)
 			return ii && !jj
 		})
-		return placement{slot: candidates[0], evict: []string{candidates[0]}, evictComfy: evictComfy}
+		return placement{slot: candidates[0], evict: []string{candidates[0]}, evictSpecialists: specEvict, evictComfy: evictComfy}
 	}
 
 	// Normal tier — only a slot that is idle past the threshold AND not
@@ -390,7 +402,7 @@ func (c *Core) place(ctx context.Context, model, target string, cfg Config, rese
 		return placement{message: "No idle, unreserved slot available to evict", reason: ReasonNoEvictableIdle}
 	}
 	c.sortByFootprint(evictable, plan)
-	return placement{slot: evictable[0], evict: []string{evictable[0]}, evictComfy: evictComfy}
+	return placement{slot: evictable[0], evict: []string{evictable[0]}, evictSpecialists: specEvict, evictComfy: evictComfy}
 }
 
 // structuralRefusal turns a blocker with a known clearance time into a

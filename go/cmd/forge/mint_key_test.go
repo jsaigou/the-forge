@@ -74,18 +74,41 @@ func TestMintKeyForgeRequiresRole(t *testing.T) {
 	}
 }
 
+// The MCP server was removed on 2026-12-03: minting an mcp key must refuse, say why, and name the alternatives, and must not leave a key behind.
+func TestMintKeyRefusesRetiredMCPKind(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "state.db")
+	var err error
+	out := captureStdout(t, func() {
+		err = runMintKey([]string{"-db", dbPath, "-kind", "mcp", "-name", "agent-x"})
+	})
+	if err == nil {
+		t.Fatal("-kind mcp must be refused")
+	}
+	for _, want := range []string{"mcp", "removed", "router", "keys"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the refusal must mention %q, got: %v", want, err)
+		}
+	}
+	if strings.Contains(out, "sk-mcp-") {
+		t.Errorf("a token was printed for a retired kind: %q", out)
+	}
+	if err := runMintKey([]string{"-db", dbPath, "-kind", "bogus", "-name", "agent-x"}); err == nil || strings.Contains(err.Error(), "mcp") {
+		t.Errorf("the generic kind error must list only the supported kinds, got: %v", err)
+	}
+}
+
 func TestMintKeyRotatesSameName(t *testing.T) {
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "state.db")
 
 	var first, second string
 	first = strings.TrimSpace(captureStdout(t, func() {
-		if err := runMintKey([]string{"-db", dbPath, "-kind", "mcp", "-name", "agent-x"}); err != nil {
+		if err := runMintKey([]string{"-db", dbPath, "-kind", "router", "-name", "agent-x"}); err != nil {
 			t.Fatalf("mint-key #1: %v", err)
 		}
 	}))
 	second = strings.TrimSpace(captureStdout(t, func() {
-		if err := runMintKey([]string{"-db", dbPath, "-kind", "mcp", "-name", "agent-x"}); err != nil {
+		if err := runMintKey([]string{"-db", dbPath, "-kind", "router", "-name", "agent-x"}); err != nil {
 			t.Fatalf("mint-key #2: %v", err)
 		}
 	}))
@@ -96,10 +119,10 @@ func TestMintKeyRotatesSameName(t *testing.T) {
 	}
 	defer db.Close()
 	auth := authz.New(db)
-	if _, err := auth.VerifyBearer(first, authz.KindMCP); err == nil {
+	if _, err := auth.VerifyBearer(first, authz.KindRouter); err == nil {
 		t.Fatal("first key should have been revoked by the second mint of the same name")
 	}
-	if _, err := auth.VerifyBearer(second, authz.KindMCP); err != nil {
+	if _, err := auth.VerifyBearer(second, authz.KindRouter); err != nil {
 		t.Fatalf("second (current) key does not verify: %v", err)
 	}
 }

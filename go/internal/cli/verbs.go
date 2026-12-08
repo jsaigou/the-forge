@@ -274,7 +274,7 @@ func ServicesVerb(action, name string) error {
 
 // cliKeyTTL is the default lifetime for a keys-export-minted CLI/TUI key
 // (security sprint 3, #36) — a sane default for a key a human re-exports
-// occasionally, not a hard requirement; router/MCP consumer keys minted via
+// occasionally, not a hard requirement; router consumer keys minted via
 // `forge mint-key` are unaffected and stay unbounded/non-expiring by default.
 const cliKeyTTL = 90 * 24 * time.Hour
 

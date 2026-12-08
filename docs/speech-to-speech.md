@@ -3,7 +3,9 @@
 A full-duplex voice model listens and speaks at the same time. There is no "press to talk" and no waiting for a transcript: audio goes in and
 audio comes out, one 133 ms frame at a time, so you can interrupt it and it can answer while you are still talking.
 
-**Status: early.** It works, but `install.sh` does not set it up, and you start it by hand as below.
+**Status: early.** `install.sh --haru` installs the engine, the container, the catalog entry and
+`forge-duplex` (it asks before either download or build); talk-studio is still deployed by hand as
+below.
 
 ## The parts
 
@@ -103,9 +105,10 @@ with Tailscale), set `TALK_STUDIO_ALLOWED_ORIGINS` to its address, and give `for
 
 ## Letting The Forge load the engine
 
-The Forge can load a speech-to-speech engine when a conversation starts and free its memory afterwards. This needs the engine registered in the
-engine pool through the API, which the web screens cannot do yet. The design is in
-[ADR-0029](adr/0029-duplex-engines-load-on-demand-and-talk-studio.md).
+`install.sh --haru` registers the engine in the pool through the guarded API: an On-demand
+`catalog-config` occupant with the `duplex` function, so nothing has to be added by hand. The command
+it runs is `forge duplex register -model <file> -build <catalog build>`, which is also the way to add
+another full-duplex model. The design is in [ADR-0029](adr/0029-duplex-engines-load-on-demand-and-talk-studio.md).
 
 ## Adding another model
 

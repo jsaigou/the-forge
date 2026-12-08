@@ -11,6 +11,7 @@
 package specialist
 
 import (
+	"context"
 	"fmt"
 	"path"
 	"regexp"
@@ -26,11 +27,12 @@ import (
 type ParamType int
 
 const (
-	ParamPath  ParamType = iota // absolute, clean, under a model root
-	ParamInt                    // decimal, 0 <= n <= 1<<31
-	ParamBool                   // "true" or "false"
-	ParamWord                   // [A-Za-z0-9._:-]{1,64}
-	ParamBuild                  // a llama.cpp build directory name: build-[a-z0-9-]+
+	ParamPath     ParamType = iota // absolute, clean, under a model root
+	ParamInt                       // decimal, 0 <= n <= 1<<31
+	ParamBool                      // "true" or "false"
+	ParamWord                      // [A-Za-z0-9._:-]{1,64}
+	ParamBuild                     // a llama.cpp build directory name: build-[a-z0-9-]+
+	ParamLlamaBin                  // a llama-server program under the engine root
 )
 
 // ParamSpec describes one allowed parameter of a kind.
@@ -61,6 +63,32 @@ type Kind struct {
 // recipes (internal/speechsetup) are written relative to it. The public export rewrites it.
 const EngineRoot = "/opt/forge"
 
+// checkLlamaBin: a clean absolute path to a program called llama-server under the engine root, writable into an EnvironmentFile.
+func checkLlamaBin(v string) error {
+	if !path.IsAbs(v) || path.Clean(v) != v || path.Base(v) != "llama-server" || !strings.HasPrefix(v, EngineRoot+"/") {
+		return fmt.Errorf("%q must be a clean path to llama-server under %s", v, EngineRoot)
+	}
+	if strings.ContainsAny(v, "\"'\\") || v != strings.TrimSpace(v) {
+		return fmt.Errorf("%q must not contain quotes, backslashes or surrounding whitespace (it is written into an EnvironmentFile)", v)
+	}
+	return nil
+}
+
+// ProgramVet is the catalog's build guard (internal/buildguard over catalog.build_roots): why a program may not run, "" when it may.
+type ProgramVet func(ctx context.Context, path string) string
+
+// vetProgram asks the guard about an engine that names its program by path. A nil guard asks nothing: Validate's rules still apply.
+func vetProgram(ctx context.Context, vet ProgramVet, o store.Occupant) error {
+	bin := o.Params["bin"]
+	if o.Kind != "llama-server" || bin == "" || vet == nil {
+		return nil
+	}
+	if reason := vet(ctx, bin); reason != "" {
+		return fmt.Errorf("parameter \"bin\": %s", reason)
+	}
+	return nil
+}
+
 // ModelRoots are the directories a pool engine's model files may live under: the configured language model directory, and the two places speech
 // weights are installed under the engine root.
 func ModelRoots(modelsDir, engineRoot string) []string {
@@ -76,9 +104,12 @@ const KindZonos3Server = "zonos3-server"
 
 var kinds = map[string]Kind{
 	"llama-server": {
-		Name: "llama-server", Root: "/opt/forge/llama.cpp-upstream-plain", HealthPath: "/health", HealthTimeout: 90 * time.Second,
+		// The program is named by exactly one of "build" (a build directory of llamaBuildRoot) and "bin" (a llama-server under EngineRoot, such
+		// as the one the installer builds).
+		Name: "llama-server", Root: EngineRoot, HealthPath: "/health", HealthTimeout: 90 * time.Second,
 		Params: map[string]ParamSpec{
-			"build":     {ParamBuild, true},
+			"build":     {ParamBuild, false},
+			"bin":       {ParamLlamaBin, false},
 			"model":     {ParamPath, true},
 			"mmproj":    {ParamPath, false},
 			"alias":     {ParamWord, false},
@@ -89,11 +120,15 @@ var kinds = map[string]Kind{
 			"ngl":       {ParamInt, false},
 			"parallel":  {ParamInt, false},
 			"embedding": {ParamBool, false},
+			// MiB of past prompts the server keeps (its default is 8192); 0 turns it off, for an engine whose requests never share a prompt.
+			"cache_ram": {ParamInt, false},
+			// true keeps the engine on the processor: no layers on the graphics chip and no audio or image encoder there, so it leaves that chip to the language models.
+			"cpu_only": {ParamBool, false},
 		},
 	},
 	KindCatalogConfig: {
 		// Hosts a catalog config: the launch (binary, model, context, args) is resolved from the catalog at every start, see catalog.go.
-		Name: KindCatalogConfig, Root: llamaRoot, HealthPath: "/health", HealthTimeout: 180 * time.Second, VerifyContext: true,
+		Name: KindCatalogConfig, Root: EngineRoot, HealthPath: "/health", HealthTimeout: 180 * time.Second, VerifyContext: true,
 		Params: map[string]ParamSpec{"config": {ParamWord, true}},
 	},
 	"qwen-tts-server": {
@@ -163,6 +198,9 @@ func Validate(o store.Occupant, modelRoots []string) error {
 			return fmt.Errorf("occupant %q: kind %s has no parameter %q", o.Name, k.Name, name)
 		}
 	}
+	if k.Name == "llama-server" && (o.Params["build"] == "") == (o.Params["bin"] == "") {
+		return fmt.Errorf("occupant %q: kind %s needs exactly one of the parameters \"build\" and \"bin\"", o.Name, k.Name)
+	}
 	for name, spec := range k.Params {
 		v, present := o.Params[name]
 		if !present || v == "" {
@@ -196,6 +234,8 @@ func checkParam(t ParamType, v string, modelRoots []string) error {
 		if !wordRE.MatchString(v) {
 			return fmt.Errorf("%q is not 1-64 characters of letters, digits and . _ : -", v)
 		}
+	case ParamLlamaBin:
+		return checkLlamaBin(v)
 	case ParamBuild:
 		if !buildRE.MatchString(v) {
 			return fmt.Errorf("%q is not a build directory name (build-<letters, digits, dashes>)", v)

@@ -66,6 +66,8 @@ func NewServer(o Options) *Server {
 	m.HandleFunc("POST /api/cards", s.handleSaveCard)
 	m.HandleFunc("DELETE /api/cards/{id}", s.handleDeleteCard)
 	m.HandleFunc("POST /api/session", s.handleSession)
+	m.HandleFunc("GET /api/engine", s.handleEngine)
+	m.HandleFunc("POST /api/engine/load", s.handleEngineLoad)
 	m.HandleFunc("GET /api/recordings", s.handleRecordings)
 	m.HandleFunc("POST /api/recordings", s.handleNewRecording)
 	m.HandleFunc("GET /api/recordings/{id}", s.handleRecording)

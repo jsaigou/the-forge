@@ -22,7 +22,7 @@ const ModeNamePattern = `^[a-z0-9][a-z0-9\-_]{0,63}$`
 
 var modeNameRE = regexp.MustCompile(ModeNamePattern)
 
-var validModalities = map[string]bool{"text": true, "vision": true, "audio": true}
+var validModalities = map[string]bool{"text": true, "vision": true, "audio": true, "video": true}
 
 // validOutputModalities is the output-side enum (ADR-0021): what a model can produce.
 var validOutputModalities = map[string]bool{OutputText: true, OutputAudio: true, OutputDecisions: true}
@@ -31,7 +31,7 @@ var validOutputModalities = map[string]bool{OutputText: true, OutputAudio: true,
 func ValidateModalityList(mods []string) string {
 	for _, m := range mods {
 		if !validModalities[m] {
-			return fmt.Sprintf("unknown modality %q (must be text, vision, or audio)", m)
+			return fmt.Sprintf("unknown modality %q (must be text, vision, audio, or video)", m)
 		}
 	}
 	return ""

@@ -245,6 +245,9 @@ func (s *Server) modalitiesSuperset(ctx context.Context, want, peer store.Config
 		peerSet[m] = true
 	}
 	for _, m := range wantRes.Enabled {
+		if m == "video" && s.mayTakeVideo(ctx, peer, peerSet) {
+			continue
+		}
 		if !peerSet[m] {
 			return false
 		}

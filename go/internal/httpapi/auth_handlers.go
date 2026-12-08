@@ -716,7 +716,8 @@ func (s *Server) handleIdentityLinkDelete(w http.ResponseWriter, r *http.Request
 
 // ── API-key management ──────────────────────────────────────────────────────
 
-// handleKeysList — GET /api/v1/keys?kind=forge|router|mcp.
+// handleKeysList — GET /api/v1/keys?kind=forge|router|mcp. "mcp" lists the retired MCP keys (the server was removed on 2026-12-03) so they can
+// still be seen and revoked; none can be created.
 // Frozen shape: apiKeysResponse{ keys: apiKeyResponse[] } (masked; no secret).
 func (s *Server) handleKeysList(w http.ResponseWriter, r *http.Request) {
 	if s.deps.Keys == nil {
@@ -763,22 +764,27 @@ func (s *Server) handleKeyCreate(w http.ResponseWriter, r *http.Request) {
 	if b.Kind == "foundry" {
 		b.Kind = "forge"
 	}
-	if b.Kind == "" || b.Name == "" {
+	{
 		fields := map[string]string{}
 		codes := map[string]string{}
 		if b.Kind == "" {
 			fields["kind"] = "is required"
 			codes["kind"] = "required"
-		} else if b.Kind != "forge" && b.Kind != "router" && b.Kind != "mcp" {
-			fields["kind"] = "must be one of: forge, router, mcp"
+		} else if b.Kind != "forge" && b.Kind != "router" {
+			// "mcp" is deliberately not creatable any more: the MCP server was removed on 2026-12-03 (old mcp keys are still listed, so they can be
+			// revoked). This check used to run only when the kind or the name was missing, so an unsupported kind with a name went on to MintKey
+			// and came back as a 500; it is now always a validation error.
+			fields["kind"] = "must be one of: forge, router"
 			codes["kind"] = "must_be_one_of"
 		}
 		if b.Name == "" {
 			fields["name"] = "is required"
 			codes["name"] = "required"
 		}
-		writeValidationErrorCodes(w, fields, codes)
-		return
+		if len(fields) > 0 {
+			writeValidationErrorCodes(w, fields, codes)
+			return
+		}
 	}
 	role := authz.Role(b.Role)
 	if b.Kind == "forge" && role == "" {

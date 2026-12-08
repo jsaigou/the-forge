@@ -3,6 +3,7 @@
 package smith
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -177,6 +178,66 @@ func TestSlotLaunchMatchesCatalog(t *testing.T) {
 	unarmed.Armed = false
 	if f := runSlotLaunchMatchesCatalog(ctx, &CheckEnv{Cfg: func() *config.Config { return cfg }, SlotLaunches: rowsOf(unarmed)}); !strings.HasPrefix(f.Summary, "skipped:") {
 		t.Errorf("unarmed: %q", f.Summary)
+	}
+}
+
+// The pool launcher (start-pool.sh) is compared too: report-only, never rewritten, and the installer's one rendered line (the host's models folder) is not
+// drift.
+func TestLauncherMatchesEmbeddedPoolLauncher(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	ref := launchers.PoolReference()
+	path := filepath.Join(dir, "start-pool.sh")
+	env := &CheckEnv{Snap: snapWith(collector.Metrics{}), LauncherDir: dir}
+
+	// No pool launcher installed and no slots: nothing to compare, and a missing pool launcher is not this check's finding.
+	if f := runLauncherMatchesEmbedded(ctx, env); !strings.HasPrefix(f.Summary, "skipped:") {
+		t.Fatalf("missing pool launcher: %s %q", f.Severity, f.Summary)
+	}
+	write := func(b []byte) {
+		t.Helper()
+		if err := os.WriteFile(path, b, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(ref)
+	if f := runLauncherMatchesEmbedded(ctx, env); f.Severity != SeverityOK || !strings.Contains(f.Summary, "1 installed launcher(s)") {
+		t.Fatalf("identical pool launcher: %s %q", f.Severity, f.Summary)
+	}
+
+	// What the installer writes on a host whose models live outside the engine root: one line differs, and that is not drift.
+	rendered := bytes.Replace(ref, []byte("\nEXTRA_MODEL_ROOT=\"\"\n"), []byte("\nEXTRA_MODEL_ROOT='/var/lib/forge/models'\n"), 1)
+	write(rendered)
+	f := runLauncherMatchesEmbedded(ctx, env)
+	if f.Severity != SeverityOK {
+		t.Fatalf("an installer-rendered pool launcher is not drift: %s %q", f.Severity, f.Summary)
+	}
+	if got := f.Evidence["pool_models_folder"]; got != "/var/lib/forge/models" {
+		t.Errorf("the evidence should name the models folder the installer wrote: %v", got)
+	}
+
+	// A real edit is drift, is named by path, and is never overwritten.
+	edited := append(append([]byte{}, rendered...), []byte("# edited by hand\n")...)
+	write(edited)
+	f = runLauncherMatchesEmbedded(ctx, env)
+	if f.Severity != SeverityWarn || !strings.Contains(f.Summary, path) {
+		t.Fatalf("an edited pool launcher must warn and name its path: %s %q", f.Severity, f.Summary)
+	}
+	if after, _ := os.ReadFile(path); !bytes.Equal(after, edited) {
+		t.Error("the check overwrote the installed pool launcher")
+	}
+
+	// A second EXTRA_MODEL_ROOT assignment would override the installer's: it must read as drift, not be normalised away.
+	write(append(append([]byte{}, rendered...), []byte("EXTRA_MODEL_ROOT='/'\n")...))
+	if f := runLauncherMatchesEmbedded(ctx, env); f.Severity != SeverityWarn {
+		t.Fatalf("a second models-folder assignment must not be hidden: %s %q", f.Severity, f.Summary)
+	}
+
+	// Unreadable is not a difference.
+	write(ref)
+	env.ReadFile = func(string) ([]byte, error) { return nil, &fs.PathError{Op: "open", Path: path, Err: fs.ErrPermission} }
+	if f := runLauncherMatchesEmbedded(ctx, env); f.Severity == SeverityWarn {
+		t.Fatalf("unreadable pool launcher reported as drift: %q", f.Summary)
 	}
 }
 

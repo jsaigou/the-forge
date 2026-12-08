@@ -90,14 +90,19 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 	ctx = s.attributeConsumer(ctx, r, auth)
 
 	// Read & buffer the body once — used for validation and re-serialised
-	// per-backend with wire_model overwritten. Cap at 32 MiB to prevent
-	// OOM from oversized chat-completions bodies.
-	r.Body = http.MaxBytesReader(w, r.Body, 32<<20)
-	bodyBytes, err := io.ReadAll(r.Body)
+	// per-backend with wire_model overwritten. Capped to prevent OOM; only a
+	// request carrying video may go past chatBodyBytes (chatbody.go).
+	limit := s.videoBodyLimit(ctx)
+	bodyBytes, releaseBody, err := readChatBody(w, r, limit)
+	defer releaseBody()
 	if err != nil {
+		if errors.Is(err, errLargeWithoutVideo) {
+			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": err.Error()})
+			return
+		}
 		var maxErr *http.MaxBytesError
 		if errors.As(err, &maxErr) {
-			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "request body exceeds 32 MiB limit"})
+			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": fmt.Sprintf("request body exceeds %d MiB limit", limit>>20)})
 			return
 		}
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
@@ -114,6 +119,11 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 			"error":  "validation_failed",
 			"fields": map[string]string{"body": "must be a valid JSON object"},
 		})
+		return
+	}
+
+	if len(bodyBytes) > chatBodyBytes && !requestModalities(body).video {
+		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": errLargeWithoutVideo.Error()})
 		return
 	}
 

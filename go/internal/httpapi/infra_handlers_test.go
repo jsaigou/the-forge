@@ -31,10 +31,10 @@ func TestMonitorAndSystemDefaultsMatchConfigPackage(t *testing.T) {
 			monitorDefaultHangSustainS, monitorDefaultSwitchCooldownS, monitorDefaultGTTWarnPct)
 	}
 	if real.Server.Listen != systemDefaultListen || real.Server.RouterListen != systemDefaultRouterListen ||
-		real.Server.MCPListen != systemDefaultMCPListen || real.Server.DBPath != systemDefaultDBPath ||
+		real.Server.DBPath != systemDefaultDBPath ||
 		real.Server.TTSUnit != systemDefaultTTSUnit {
-		t.Errorf("config.Server defaults = %+v, httpapi copies = %s/%s/%s/%s/%s",
-			real.Server, systemDefaultListen, systemDefaultRouterListen, systemDefaultMCPListen,
+		t.Errorf("config.Server defaults = %+v, httpapi copies = %s/%s/%s/%s",
+			real.Server, systemDefaultListen, systemDefaultRouterListen,
 			systemDefaultDBPath, systemDefaultTTSUnit)
 	}
 	// CookieSecure (issue #27, sprint 4): config.go's applyDefaults resolves

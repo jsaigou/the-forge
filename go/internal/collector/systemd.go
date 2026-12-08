@@ -16,8 +16,12 @@ import "context"
 // (docs/v5-plan.md risk register).
 type Systemd interface {
 	// UnitStates returns the observed state for each named unit (names
-	// without ".service"). Units systemd does not know report
-	// ActiveState "inactive".
+	// without ".service"). Units systemd does not know still get an
+	// answer: ActiveState "inactive", SubState "dead" and LoadState
+	// "not-found". An implementation MUST populate LoadState (it is the
+	// only thing that tells "no such unit" from "stopped", and Smith's
+	// duplex_readiness relies on it); "" means "not read", so a failed
+	// read is reported as unobserved, never as a stopped unit.
 	UnitStates(ctx context.Context, units []string) (map[string]UnitState, error)
 }
 

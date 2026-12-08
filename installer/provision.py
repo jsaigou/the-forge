@@ -68,9 +68,10 @@ def select_models(manifest, args):
     return out
 
 
-def url_for(base_url, repo, filename):
-    return "{}/{}/resolve/main/{}".format(
-        base_url.rstrip("/"), repo, urllib.parse.quote(filename)
+def url_for(base_url, repo, filename, revision="main"):
+    # An entry may name a revision (a commit) so that a repository that is re-converted later cannot change what a pinned hash refers to.
+    return "{}/{}/resolve/{}/{}".format(
+        base_url.rstrip("/"), repo, urllib.parse.quote(revision, safe=""), urllib.parse.quote(filename)
     )
 
 
@@ -106,7 +107,7 @@ def verify_existing(path, entry, root):
 def download(entry, dest_path, base_url, root):
     """Download entry -> dest_path atomically with resume + retry.
     Returns (status, bytes_written) or raises on final failure."""
-    url = url_for(base_url, entry["_hf_repo"], entry["filename"])
+    url = url_for(base_url, entry["_hf_repo"], entry["filename"], entry.get("_revision") or "main")
     dest = Path(dest_path).resolve()
     if not dest.is_relative_to(Path(root).resolve()):
         raise ValueError(
@@ -265,6 +266,7 @@ def main(argv=None):
                 continue
             dl_entry = dict(entry)
             dl_entry["_hf_repo"] = model["hf_repo"]
+            dl_entry["_revision"] = model.get("revision")
             dl_entry.setdefault("gguf", model.get("gguf", False))
             try:
                 status, nbytes = download(dl_entry, dest_path, args.base_url, root)

@@ -38,7 +38,7 @@ var (
 // default locked (false/false — the UI flow implies deliberate lock-down
 // intent), agent-created ones default open (true/true). The frozen
 // Reservation struct carries plain bools, so callers (httpapi passes
-// explicit values; MCP in Phase 7 resolves absent fields) apply this
+// explicit values; an agent-facing caller would resolve absent fields) apply this
 // before CreateReservation.
 func ResolveAgentFlags(createdBy string, reschedule, cancellation *bool) (allowReschedule, allowCancellation bool) {
 	def := createdBy != HumanIdentity
@@ -83,7 +83,7 @@ func (c *Core) CreateReservation(ctx context.Context, r Reservation) error {
 
 // UpdateReservation modifies the reservation named by label. The frozen
 // signature carries no separate requester identity, so r.CreatedBy is the
-// requesting identity (httpapi always sends "human"; MCP sends the agent
+// requesting identity (httpapi always sends "human"; an agent-facing caller would send the agent
 // key name) — checked against the stored reservation's ownership rules
 // with action "reschedule". The stored creator is preserved; an update
 // never transfers ownership.

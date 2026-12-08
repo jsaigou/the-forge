@@ -1,5 +1,7 @@
 # Radiance 2.x is its own engine kind: the row keeps the flags, `forge slot-exec` writes the YAML
 
+**Status update (2026-12-01):** deployed in v0.6.105 (2026-11-25, see `progress.md`). The status line below is the original; its "not deployed" statement is out of date.
+
 Status: **accepted 2026-11-25 (operator: "A: teach Forge's launcher the 2.x form"); built on branch `feat/radiance-2x-launch`; not deployed until the deploy steps below are done and recorded in `progress.md`.**
 
 Builds on [ADR-0025](0025-engine-kind-dispatch.md) (engine kinds) and [ADR-0026](0026-radiance-engine-and-generic-slot-launch.md) (the launch is a database row; one generic shim).

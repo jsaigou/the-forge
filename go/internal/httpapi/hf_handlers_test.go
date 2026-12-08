@@ -37,6 +37,7 @@ func newHFTestServer(t *testing.T, ident authz.Identity, handler http.HandlerFun
 	dl := hfdownload.New(hfdownload.Deps{
 		Store: db, HF: hfClient, Cfg: func() *config.Config { return cfg }, Logf: t.Logf,
 	})
+	t.Cleanup(dl.Close) // registered after the store and temp dir, so it runs before they go away
 
 	s := newTestServerWith(t, ident)
 	s.deps.HFDownload = dl

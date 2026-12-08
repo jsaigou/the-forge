@@ -1,6 +1,8 @@
 # Duplex engines are On-demand pool occupants; talk-studio on Core is the first consumer
 
-Status: **proposed (2026-11-20), for the operator's approval. Design only: nothing here is built, staged or deployed.** Implements decision D4 of
+**Status update (2026-12-01):** built and deployed. Option A (the operator's decision, below) went out in v0.6.93 and v0.6.94 (2026-11-20), `forge-duplex` is installed on ForgeHost and talk-studio runs on Core. The status paragraph below is the original; "nothing here is built, staged or deployed" is out of date.
+
+Status: **accepted** (marked 2026-12-01 by the operator). Originally: **proposed (2026-11-20), for the operator's approval. Design only: nothing here is built, staged or deployed.** Implements decision D4 of
 `docs/duplex/forgehost-plan.md` section 7 ("load only as needed") and answers the operator's 2026-11-20 direction: *"let's do proper on demand"*; *a new
 consumer as a Docker container on Core, similar to voice-studio*; *name it talk-studio*; *flexible enough to be used with future speech-to-speech
 models*. Builds on ADR-0022 (the specialist slot pool), ADR-0025/0026 (engine kind, generic slot launch) and ADR-0028 (the duplex platform).
@@ -159,6 +161,7 @@ and Chrome splitting such a message into frames, which the WebSocket library doe
 ## Alternatives rejected
 
 - **Haru's own `haru-server`**: runs the Python model itself; ForgeHost has only CPU PyTorch (about 196 ms per frame, slower than real time), and it would not test our engine.
+  **Correction (2026-12-03):** the claim that ForgeHost has only CPU PyTorch is wrong. The upstream model runs on ForgeHost's GPU through PyTorch ROCm (eager attention) at **70.9 ms per frame** (median, offline path), measured 2026-11-17 (`docs/duplex/research/forgehost-baseline.md`); about 196 ms per frame is the CPU figure. So `haru-server` is not ruled out for speed, only for the original reason that it would not test our engine. That matters for judging audio quality, because it is the upstream reference to compare against (`docs/duplex/haru-quality-investigation-2026-12-02.md`).
 - **LibreChat voice mode**: a chained speech-to-text, model, text-to-speech loop, not speech-to-speech.
 - **A hand-run engine plus a laptop client**: fine for development (and used for the measurements), not a shared tool and not on demand.
 - **An always-on engine**: holds about 12 GB and a GPU share for a test tool; the operator chose On demand.

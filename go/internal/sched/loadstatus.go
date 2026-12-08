@@ -88,7 +88,7 @@ func (r *outcomeRing) get(model string, now time.Time) (outcomeRecord, bool) {
 // queue — a ticket is only ever "queued" or "loading" while still enqueued,
 // since a terminal status change and the deferred dequeue in EnsureLoaded
 // happen together) > a load running that the scheduler did not start
-// (dashboard, MCP, CLI) > the last terminal outcome remembered in the
+// (dashboard, CLI) > the last terminal outcome remembered in the
 // short-lived ring > idle (never requested, or too long ago to still be
 // relevant).
 func (c *Core) LoadStatus(model string) LoadState {

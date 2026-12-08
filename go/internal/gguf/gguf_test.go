@@ -438,3 +438,29 @@ func TestReadMetadataHeadCountKVLengthMismatchDropped(t *testing.T) {
 		t.Errorf("HeadCountKV = %v, want nil (length mismatch must not be guessed)", md.HeadCountKV)
 	}
 }
+
+// Inkling 2 Mini (inkling2_loop, ggml-org/Inkling-2-Mini-GGUF) writes
+// attention.head_count as a per-layer array, with 0 on its convolution
+// layers. ReadMetadata used to reject the whole file ("expected numeric
+// scalar, got type 9"), which failed the model's download at registration.
+// HeadCount keeps the attention layers' value: the largest entry.
+func TestReadMetadataPerLayerHeadCount(t *testing.T) {
+	b := newBuilder()
+	b.kvString("general.architecture", "inkling2_loop")
+	b.kvUint32("inkling2_loop.block_count", 4)
+	b.kvUint32("inkling2_loop.embedding_length", 2048)
+	b.kvInt32Array("inkling2_loop.attention.head_count", 0, 16, 0, 16)
+	b.kvInt32Array("inkling2_loop.attention.head_count_kv", 0, 4, 0, 4)
+	path := b.build(t, nil)
+
+	md, err := ReadMetadata(path)
+	if err != nil {
+		t.Fatalf("ReadMetadata: %v", err)
+	}
+	if md.HeadCount != 16 {
+		t.Errorf("HeadCount = %d, want 16 (largest per-layer value)", md.HeadCount)
+	}
+	if len(md.HeadCountKV) != 4 || md.HeadCountKV[1] != 4 {
+		t.Errorf("HeadCountKV = %v, want [0 4 0 4]", md.HeadCountKV)
+	}
+}

@@ -7,7 +7,7 @@ package smith
 //
 //	slot_launch_matches_process   the running process is not what the armed row says (someone started the engine by hand, or the row was restored)
 //	slot_launch_matches_catalog   the catalog now builds a different launch than the one running (expected after a catalog edit; info)
-//	launcher_matches_embedded     the installed /usr/local/lib/forge/start-aN.sh shim differs from the one embedded in this binary
+//	launcher_matches_embedded     the installed /usr/local/lib/forge/start-aN.sh shim, or start-pool.sh, differs from the copy embedded in this binary
 //
 // All inputs are injectable (CheckEnv.SlotLaunches, .Proc, .LauncherDir, .ReadFile) so the checks run in unit tests on any OS, and each one skips
 // cleanly (an info "skipped:" finding, never a failure) when its prerequisite does not exist: no store, no /proc, no armed row, no installed file.
@@ -38,8 +38,15 @@ import (
 // defaultLauncherDir is where the slot shims are installed on a host (docs/deployment.md).
 const defaultLauncherDir = "/usr/local/lib/forge"
 
+// poolLauncherName is the engine slots' launcher, installed next to the slot shims (systemd/forge-pool@.service ExecStart).
+const poolLauncherName = "start-pool.sh"
+
 // armedSlotLaunches returns the armed rows, or a skip reason when they cannot be read. A read error is a skip, not a failure: a store that predates
 // the table is a prerequisite that does not exist yet.
+// noArmedRowsWhy is the skip reason for "there are no armed rows". It is a constant because duplex_readiness tells that benign case from a real read
+// error by comparing against it, and a reworded literal would turn every sweep with no armed row into a spurious "cannot verify" (review finding 26).
+const noArmedRowsWhy = "no armed slot launch row"
+
 func (e *CheckEnv) armedSlotLaunches(ctx context.Context) ([]store.SlotLaunch, string) {
 	list := e.SlotLaunches
 	if list == nil && e.Store != nil {
@@ -59,7 +66,7 @@ func (e *CheckEnv) armedSlotLaunches(ctx context.Context) ([]store.SlotLaunch, s
 		}
 	}
 	if len(armed) == 0 {
-		return nil, "no armed slot launch row"
+		return nil, noArmedRowsWhy
 	}
 	return armed, ""
 }
@@ -131,7 +138,7 @@ func runSlotLaunchMatchesProcess(ctx context.Context, env *CheckEnv) Finding {
 			unreadable = append(unreadable, row.Slot) // the process may have exited since the snapshot; cannot verify, not a mismatch
 			continue
 		}
-		want := append([]string{row.Exe}, row.Argv...)
+		want := env.launchedCmdline(row)
 		m := mismatch{Slot: row.Slot, ArgIndex: firstArgDiff(want, got), RowArgs: len(want), ProcArgs: len(got)}
 		checked = append(checked, m)
 		if m.ArgIndex >= 0 {
@@ -252,8 +259,10 @@ func runSlotLaunchMatchesCatalog(ctx context.Context, env *CheckEnv) Finding {
 		Evidence:   ev}
 }
 
-// runLauncherMatchesEmbedded compares each installed slot shim with the copy embedded in this binary. Only a PRESENT file that differs is reported: a
-// missing one is restore_unit_launcher's job (binary_paths), and Smith never overwrites an existing launcher.
+// runLauncherMatchesEmbedded compares each installed slot shim, and the pool launcher, with the copy embedded in this binary. Only a PRESENT file that
+// differs is reported: a missing one is restore_unit_launcher's job (binary_paths) for the shims and a person's for the pool launcher (it has no
+// restorable copy by design, see launchers.PoolReference), and Smith never overwrites an existing launcher. The installer renders the pool launcher
+// with the host's models folder (one line), so that line is put back before comparing; every other byte must match.
 func runLauncherMatchesEmbedded(_ context.Context, env *CheckEnv) Finding {
 	const id = "launcher_matches_embedded"
 	if env.Snap == nil {
@@ -304,10 +313,28 @@ func runLauncherMatchesEmbedded(_ context.Context, env *CheckEnv) Finding {
 			diffs = append(diffs, differs{Slot: slot, Path: path, Installed: sum(got), Embedded: sum(want)})
 		}
 	}
-	ev := map[string]any{"checked": checked, "missing": missing, "unreadable": unreadable, "differences": diffs}
+	// The pool launcher (the engine slots' start-pool.sh, which carries the catalog-launch branch every pool Radiance engine depends on). Same rules:
+	// a missing file is not this check's business, an unreadable one is not a difference, and nothing is ever written.
+	poolFolder := ""
+	poolPath := filepath.Join(dir, poolLauncherName)
+	switch got, err := read(poolPath); {
+	case errors.Is(err, fs.ErrNotExist):
+		missing++
+	case err != nil:
+		unreadable = append(unreadable, "pool")
+	default:
+		checked++
+		want := launchers.PoolReference()
+		normalized, folder := launchers.NormalizePoolInstalled(got)
+		poolFolder = folder
+		if !bytes.Equal(normalized, want) {
+			diffs = append(diffs, differs{Slot: "pool", Path: poolPath, Installed: sum(got), Embedded: sum(want)})
+		}
+	}
+	ev := map[string]any{"checked": checked, "missing": missing, "unreadable": unreadable, "differences": diffs, "pool_models_folder": poolFolder}
 	if len(diffs) > 0 {
 		first := diffs[0]
-		summary := fmt.Sprintf("installed launcher %s differs from the shim embedded in this forge binary — it will not be overwritten; compare and reinstall deliberately", first.Path)
+		summary := fmt.Sprintf("installed launcher %s differs from the copy embedded in this forge binary — it will not be overwritten; compare and reinstall deliberately", first.Path)
 		if len(diffs) > 1 {
 			summary += fmt.Sprintf(" (+%d more)", len(diffs)-1)
 		}
@@ -317,10 +344,10 @@ func runLauncherMatchesEmbedded(_ context.Context, env *CheckEnv) Finding {
 			Evidence:   ev}
 	}
 	if checked == 0 {
-		return skipFinding(id, "no installed slot launcher to compare")
+		return skipFinding(id, "no installed launcher to compare")
 	}
 	return Finding{CheckID: id, Severity: SeverityOK,
-		Summary:    fmt.Sprintf("%d installed slot launcher(s) match the embedded shim", checked),
+		Summary:    fmt.Sprintf("%d installed launcher(s) match the embedded copy", checked),
 		SummaryKey: "checks.launcher_matches_embedded.ok",
 		Params:     map[string]any{"count": checked},
 		Evidence:   ev}

@@ -114,6 +114,26 @@ func TestLauncher_RefusesWhatItShould(t *testing.T) {
 	}
 }
 
+// The launcher takes a llama-server by path as well as by build name, but only one under the engine root.
+func TestLauncher_LlamaServerByPath(t *testing.T) {
+	o := store.Occupant{Name: "e", Kind: "llama-server", Params: map[string]string{"bin": "/opt/forge/llama.cpp/build-vulkan/bin/llama-server",
+		"model": "/opt/forge/models/a.gguf", "embedding": "true", "ngl": "0"}}
+	out, code := launcherDryRun(t, o)
+	if code != 0 || !strings.Contains(out, "/opt/forge/llama.cpp/build-vulkan/bin/llama-server") || !strings.Contains(out, "--embedding") {
+		t.Fatalf("exit %d: %s", code, out)
+	}
+	for name, extra := range map[string]string{
+		"outside the install": "FORGE_POOL_P_BIN=/usr/bin/llama-server",
+		"climbing out":        "FORGE_POOL_P_BIN=/opt/forge/../usr/bin/llama-server",
+		"another program":     "FORGE_POOL_P_BIN=/opt/forge/llama.cpp/build-vulkan/bin/bash",
+		"a build as well":     "FORGE_POOL_P_BUILD=build-vulkan-plain",
+	} {
+		if out, code := launcherDryRun(t, o, extra); code != 2 {
+			t.Errorf("%s: exit %d, want 2: %s", name, code, out)
+		}
+	}
+}
+
 // runLauncherCheck sources the launcher (its test hook stops after the helper definitions) and calls one of its on-disk checks.
 func runLauncherCheck(t *testing.T, fn, bin, root string) (string, int) {
 	t.Helper()
@@ -306,5 +326,109 @@ func TestLauncher_CatalogLlamaRefusesEveryPoolOwnedFlag(t *testing.T) {
 		if out, code := catalogDryRun(t, good, extra...); code != 2 {
 			t.Errorf("%s: exit %d: %s", name, code, out)
 		}
+	}
+}
+
+// A public install keeps catalog models outside the engine root. The installer writes that folder into its copy of the launcher; the
+// env file the daemon writes cannot.
+func TestLauncher_ModelsFolderWrittenByTheInstaller(t *testing.T) {
+	const folder = "/var/lib/forge/models"
+	source, err := os.ReadFile("../../../systemd/start-pool.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const unset = "\nEXTRA_MODEL_ROOT=\"\"\n"
+	if strings.Count(string(source), unset) != 1 {
+		t.Fatalf("the launcher must carry exactly one line %q for the installer to fill", strings.TrimSpace(unset))
+	}
+	installed := filepath.Join(t.TempDir(), "start-pool.sh")
+	if err := os.WriteFile(installed, []byte(strings.Replace(string(source), unset, "\nEXTRA_MODEL_ROOT='"+folder+"'\n", 1)), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	spec := LaunchSpec{Bin: "/opt/forge/llama.cpp/build-vulkan/bin/llama-server", Model: folder + "/m/m.gguf", MMProj: folder + "/m/mmproj.gguf",
+		Alias: "m", Backend: "vulkan", Ctx: 4096}
+	if err := ValidateLaunchSpec(spec, []string{folder}); err != nil {
+		t.Fatalf("the daemon refuses its own models folder: %v", err)
+	}
+	run := func(script, model string, extra ...string) (string, int) {
+		s := spec
+		s.Model = model
+		args := filepath.Join(t.TempDir(), "s1.args")
+		if err := os.WriteFile(args, []byte(RenderCatalogArgs(s)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("bash", script, "s1")
+		cmd.Env = append([]string{"PATH=/usr/bin:/bin:/usr/local/bin", "FORGE_POOL_DRYRUN=1", "FORGE_POOL_ARGS_FILE=" + args},
+			strings.Split(strings.TrimSpace(RenderCatalogEnv(store.Occupant{Name: "m"}, "s1", 8100, s)), "\n")...)
+		cmd.Env = append(cmd.Env, extra...)
+		b, err := cmd.CombinedOutput()
+		if ee, ok := err.(*exec.ExitError); ok {
+			return string(b), ee.ExitCode()
+		} else if err != nil {
+			t.Skipf("bash is not runnable here: %v", err)
+		}
+		return string(b), 0
+	}
+	if out, code := run(installed, spec.Model); code != 0 || !strings.Contains(out, "--model "+folder+"/m/m.gguf") || !strings.Contains(out, "--mmproj") {
+		t.Errorf("the installed launcher refuses a model in the models folder: %d %s", code, out)
+	}
+	if out, code := run(installed, "/opt/forge/models/m.gguf"); code != 0 {
+		t.Errorf("the engine root stopped being allowed: %d %s", code, out)
+	}
+	for name, model := range map[string]string{"elsewhere": "/etc/passwd", "a sibling": folder + "-other/m.gguf",
+		"climbing out": folder + "/../../../etc/passwd"} {
+		if out, code := run(installed, model); code != 2 {
+			t.Errorf("%s: exit %d, want 2: %s", name, code, out)
+		}
+	}
+	// The repository's launcher, and any launcher given the folder only through the environment, still refuse it.
+	for name, extra := range map[string][]string{"unfilled": nil, "set by the environment": {"EXTRA_MODEL_ROOT=" + folder}} {
+		if out, code := run("../../../systemd/start-pool.sh", spec.Model, extra...); code != 2 {
+			t.Errorf("%s: exit %d, want 2: %s", name, code, out)
+		}
+	}
+}
+
+// llama.cpp keeps a prompt cache of up to 8 GiB by default; an engine that has no use for it turns it off.
+func TestLauncher_LlamaServerCacheRAM(t *testing.T) {
+	o := store.Occupant{Name: "e", Kind: "llama-server", Params: map[string]string{"build": "build-vulkan-plain", "model": "/opt/forge/models/a.gguf"}}
+	if out, code := launcherDryRun(t, o); code != 0 || strings.Contains(out, "--cache-ram") {
+		t.Fatalf("unset: exit %d: %s", code, out)
+	}
+	o.Params["cache_ram"] = "0"
+	if err := Validate(o, []string{"/opt/forge/models"}); err != nil {
+		t.Fatalf("Validate refuses it: %v", err)
+	}
+	if out, code := launcherDryRun(t, o); code != 0 || !strings.Contains(out, "--cache-ram 0") {
+		t.Fatalf("set: exit %d: %s", code, out)
+	}
+	if out, code := launcherDryRun(t, o, "FORGE_POOL_P_CACHE_RAM=0;id"); code != 2 {
+		t.Errorf("not a number: exit %d: %s", code, out)
+	}
+}
+
+// A speech engine that must not compete with a language model for the graphics chip runs on the processor only: no layers, no encoder.
+func TestLauncher_LlamaServerCPUOnly(t *testing.T) {
+	o := store.Occupant{Name: "e", Kind: "llama-server", Params: map[string]string{"build": "build-vulkan-plain", "model": "/opt/forge/models/a.gguf", "mmproj": "/opt/forge/models/m.gguf", "ngl": "99"}}
+	if out, code := launcherDryRun(t, o); code != 0 || strings.Contains(out, "--device") || strings.Contains(out, "--no-mmproj-offload") {
+		t.Fatalf("unset: exit %d: %s", code, out)
+	}
+	o.Params["cpu_only"] = "true"
+	if err := Validate(o, []string{"/opt/forge/models"}); err != nil {
+		t.Fatalf("Validate refuses it: %v", err)
+	}
+	if out, code := launcherDryRun(t, o); code != 0 || !strings.Contains(out, "--device none") || !strings.Contains(out, "--no-mmproj-offload") {
+		t.Fatalf("true: exit %d: %s", code, out)
+	}
+	o.Params["cpu_only"] = "false"
+	if out, code := launcherDryRun(t, o); code != 0 || strings.Contains(out, "--device") {
+		t.Fatalf("false: exit %d: %s", code, out)
+	}
+	if out, code := launcherDryRun(t, o, "FORGE_POOL_P_CPU_ONLY=yes"); code != 2 {
+		t.Errorf("not true or false: exit %d: %s", code, out)
+	}
+	o.Params["cpu_only"] = "maybe"
+	if err := Validate(o, []string{"/opt/forge/models"}); err == nil {
+		t.Error("Validate accepted a value that is not true or false")
 	}
 }

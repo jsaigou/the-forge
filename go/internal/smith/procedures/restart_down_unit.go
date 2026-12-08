@@ -9,7 +9,7 @@ import "time"
 // goes through the runner's post-verify + resumable-run machinery instead
 // of a bare one-shot dispatch (autonomous-remediation Sprint 3,
 // docs/v5-smith.md §13). No maintenance window — restarting one of the
-// allowlisted units (forge-stt, headroom@*, etc.) is exactly as
+// allowlisted units (forge-comfyui, forge-tts, etc.) is exactly as
 // disruptive as it was as an atomic action, not more.
 var restartDownUnitProcedure = Procedure{
 	ID:    "restart_down_unit",

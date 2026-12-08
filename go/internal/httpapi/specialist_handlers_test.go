@@ -252,14 +252,14 @@ func infraRow(t *testing.T, s *Server, name string) map[string]any {
 	return nil
 }
 
-// ADR-0022: once the pool answers a fixed service's function, its infra row follows the pool member (unit, port, state), and its start and stop
-// buttons drive the pool instead of the old unit.
+// ADR-0022: a fixed service's infra row follows the pool member that is its function's default (unit, port, state), and its start and stop
+// buttons drive the pool.
 func TestInfraRows_FollowThePoolMember(t *testing.T) {
 	s, pool := newSpecialistServer(t, authz.RoleAdmin)
 	ctx := context.Background()
 
-	if r := infraRow(t, s, "STT"); r["unit"] != "forge-stt" || r["port"].(float64) != 8084 {
-		t.Fatalf("with no pool default the row must be the old one: %v", r)
+	if r := findInfraRow(t, s, "STT"); r != nil {
+		t.Fatalf("with no pool default there is no row: %v", r)
 	}
 	if _, err := s.deps.SpecialistWriter.CreateOccupant(ctx, store.Occupant{Name: "asr", Kind: "qwen3-asr-server", Functions: []string{store.FnTranscription},
 		Policy: store.PolicyAlwaysOn, HomeSlot: "s1", Enabled: true, Params: map[string]string{"model": "/opt/forge/models/a.gguf"}}); err != nil {
@@ -284,9 +284,9 @@ func TestInfraRows_FollowThePoolMember(t *testing.T) {
 	if r = infraRow(t, s, "STT"); r["active"] != false || !strings.Contains(r["detail"].(string), "failed: exited 1") {
 		t.Errorf("failed member: %v", r)
 	}
-	// The other fixed rows are untouched.
-	if r := infraRow(t, s, "Embedding"); r["unit"] != "forge-embedding" {
-		t.Errorf("Embedding changed without a pool default: %v", r)
+	// A default for one function adds no other row.
+	if r := findInfraRow(t, s, "Embedding"); r != nil {
+		t.Errorf("Embedding row without a pool default: %v", r)
 	}
 
 	// Stop and start go through the pool.

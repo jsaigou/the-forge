@@ -94,7 +94,7 @@ function SystemDangerZone({ canAdmin }: { canAdmin: boolean }) {
       blurb={<Trans i18nKey="danger.system_blurb" ns="settings" components={{ code: <code /> }} />}
       onCheck={(draft) =>
         preflight.mutateAsync({
-          listen: draft.listen, router_listen: draft.router_listen, mcp_listen: draft.mcp_listen,
+          listen: draft.listen, router_listen: draft.router_listen,
           db_path: draft.db_path, tts_unit: draft.tts_unit, models_dir: draft.models_dir,
           sysconfig_dir: draft.sysconfig_dir, state_dir: draft.state_dir, icons_dir: draft.icons_dir,
           vulkan_bin: draft.vulkan_bin, rocm_bin: draft.rocm_bin, ports: draft.ports, hostname: draft.hostname,
@@ -103,7 +103,7 @@ function SystemDangerZone({ canAdmin }: { canAdmin: boolean }) {
       }
       onSave={(draft) =>
         update.mutateAsync({
-          listen: draft.listen, router_listen: draft.router_listen, mcp_listen: draft.mcp_listen,
+          listen: draft.listen, router_listen: draft.router_listen,
           db_path: draft.db_path, tts_unit: draft.tts_unit, models_dir: draft.models_dir,
           sysconfig_dir: draft.sysconfig_dir, state_dir: draft.state_dir, icons_dir: draft.icons_dir,
           vulkan_bin: draft.vulkan_bin, rocm_bin: draft.rocm_bin, ports: draft.ports, hostname: draft.hostname,
@@ -115,7 +115,6 @@ function SystemDangerZone({ canAdmin }: { canAdmin: boolean }) {
           <div className="form-grid wide">
             <Field rec={F["danger.listen"]} value={active.listen} disabled={disabled} onChange={(v) => setField("listen", String(v))} />
             <Field rec={F["danger.router_listen"]} value={active.router_listen} disabled={disabled} onChange={(v) => setField("router_listen", String(v))} />
-            <Field rec={F["danger.mcp_listen"]} value={active.mcp_listen} disabled={disabled} onChange={(v) => setField("mcp_listen", String(v))} />
             <Field rec={F["danger.db_path"]} value={active.db_path} disabled={disabled} onChange={(v) => setField("db_path", String(v))} />
             <Field rec={F["danger.tts_unit"]} value={active.tts_unit} disabled={disabled} onChange={(v) => setField("tts_unit", String(v))} />
             <Field rec={F["danger.models_dir"]} value={active.models_dir} disabled={disabled} onChange={(v) => setField("models_dir", String(v))} />

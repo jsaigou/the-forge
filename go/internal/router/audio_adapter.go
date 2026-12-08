@@ -8,8 +8,9 @@ package router
 // prompt; speech is `POST /tts` at the server root. This file translates the OpenAI request shapes into those, and routes
 // them through the same resolve / on-demand load / health / audit path as chat (tryBackends + routeOpts).
 //
-//   - POST /v1/audio/transcriptions: slot models only. A `model` that is not a catalog config with audio input is a 404
-//     (forge-stt has no a0 route; whether it should is a later decision). Buffered, WAV/MP3 input, json or text output.
+//   - POST /v1/audio/transcriptions: a catalog config with audio input is served here (buffered, WAV/MP3 input, json or text
+//     output). A `model` that is not in the catalog goes to the specialist pool (that member, else the transcription default);
+//     if the pool cannot answer either, it is a 404.
 //   - POST /v1/audio/speech: the existing forge-tts passthrough stays the default (D7). Only a `model` that resolves to a
 //     visible catalog config is taken by the slot adapter; any other name (tts-1, kokoro, unknown, absent) is forwarded to
 //     forge-tts unchanged. Output is the slot's WAV, passed through unbuffered (no transcoding; no streaming).
@@ -193,7 +194,7 @@ func (s *Server) audioTranscriptions(w http.ResponseWriter, r *http.Request) {
 	}
 	if !found {
 		// Not a catalog model: the specialist pool may answer (a named member, else the transcription default), else it is a 404.
-		if s.viaPool(ctx, w, r, store.FnTranscription, model, "/v1/audio/transcriptions", rawBody, r.Header.Get("Content-Type")) {
+		if s.viaPool(ctx, w, r, store.FnTranscription, model, "/v1/audio/transcriptions", rawBody, r.Header.Get("Content-Type"), s.shapeTranscription(r)) {
 			return
 		}
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "model_not_found", "model": model})
@@ -229,7 +230,7 @@ func (s *Server) audioTranscriptions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if mod, missing := s.missingInputModality(ctx, cfgRow, false, true); missing {
+	if mod, missing := s.missingInputModality(ctx, cfgRow, inputNeeds{audio: true}); missing {
 		writeUnsupportedModality(w, model, mod)
 		return
 	}

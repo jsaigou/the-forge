@@ -10,10 +10,12 @@ import (
 	"time"
 )
 
-// firecrawlAdapter — POST {base}/v1/scrape {"url":...,"formats":["markdown"]}.
-// Live-verified against ForgeHost's self-hosted firecrawl, 2026-08-11: no API
-// key required, returns clean markdown — no HTML parsing needed on this
-// path (that's what makes firecrawl worth trying before `direct`).
+// firecrawlAdapter — POST {base}/v2/scrape {"url":...,"formats":["markdown"]}.
+// /v2 since 2026-12-06: the self-hosted firecrawl:latest image dropped the
+// /v1 routes (upstream sunsets the v1 API — cloud /v1 returns 410 from
+// 2026-12-10); the response shape is unchanged. No API key required,
+// returns clean markdown — no HTML parsing needed on this path (that's what
+// makes firecrawl worth trying before `direct`).
 type firecrawlAdapter struct {
 	client    httpClient
 	userAgent string
@@ -40,7 +42,7 @@ type firecrawlResponse struct {
 
 func (a *firecrawlAdapter) fetch(ctx context.Context, cfg ProviderConfig, targetURL string) (*Document, Attempt) {
 	start := time.Now()
-	endpoint := strings.TrimRight(cfg.BaseURL, "/") + "/v1/scrape"
+	endpoint := strings.TrimRight(cfg.BaseURL, "/") + "/v2/scrape"
 	headers := map[string]string{}
 	if cfg.APIKey != "" {
 		headers["Authorization"] = "Bearer " + cfg.APIKey

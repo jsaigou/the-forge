@@ -1317,7 +1317,7 @@ var canonicalBadge = map[string]Badge{
 // superseded by a typed field, not a fact that needs its own separate badge.
 var suppressedBadgeKey = map[string]bool{
 	"fast": true, "multimodal": true, "moe": true, "mtp": true, "dense": true,
-	"vision": true, "audio": true, "hearing": true,
+	"vision": true, "audio": true, "hearing": true, "video": true,
 }
 
 // badgePriority orders the glyph-bearing badges for both display (glyphs
@@ -1328,12 +1328,13 @@ var suppressedBadgeKey = map[string]bool{
 var badgePriority = map[string]int{
 	"reasoning":    0,
 	"vision":       1,
-	"hearing":      2,
-	"speech":       3,
-	"decisions":    4,
-	"coding":       5,
-	"uncensored":   6,
-	"long-context": 7,
+	"video":        2,
+	"hearing":      3,
+	"speech":       4,
+	"decisions":    5,
+	"coding":       6,
+	"uncensored":   7,
+	"long-context": 8,
 }
 
 const maxGlyphBadges = 4
@@ -1371,6 +1372,8 @@ func deriveBadges(keyFeatures []string, isAbliterated *bool, modalities, outputs
 			addGlyph(Badge{ID: "vision", Label: "Vision", Icon: "vision"})
 		case "audio":
 			addGlyph(Badge{ID: "hearing", Label: "Hearing", Icon: "hearing"})
+		case "video":
+			addGlyph(Badge{ID: "video", Label: "Video", Icon: "video"})
 		}
 	}
 	// Output badges (ADR-0021). Plain "text" output is the default and earns no badge.

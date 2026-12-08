@@ -12,8 +12,8 @@ import (
 
 func TestFirecrawlAdapter_Success(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/scrape" {
-			t.Errorf("expected /v1/scrape, got %s", r.URL.Path)
+		if r.URL.Path != "/v2/scrape" {
+			t.Errorf("expected /v2/scrape, got %s", r.URL.Path)
 		}
 		w.Write([]byte(`{"success":true,"data":{"markdown":"Example Domain\n===","metadata":{"title":"Example Domain","sourceURL":"https://example.com","statusCode":200,"contentType":"text/html"}}}`))
 	}))

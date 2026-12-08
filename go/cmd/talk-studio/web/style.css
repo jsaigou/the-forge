@@ -96,6 +96,9 @@ h3 { font-family: var(--serif); font-weight: 500; font-size: var(--fs-lg); margi
 .lead { margin: 0 0 var(--sp-3); color: var(--paper-dim); font-size: var(--fs-md); }
 .hint, .note { font-size: var(--fs-sm); color: var(--paper-dim); margin: var(--sp-1) 0; }
 .hint.warn { color: var(--amber-text); }
+/* Advice that something else is using the GPU: calm, beside the model, never a blocker. */
+.gpu-note { border-left: 3px solid var(--amber); padding-left: var(--sp-3); margin: var(--sp-2) 0; }
+.gpu-note[hidden] { display: none; }
 .k { font-size: var(--fs-sm); color: var(--paper-dim); }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .banner { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--sp-3); position: sticky; top: 56px; z-index: var(--z-raised); background: var(--ink);
@@ -178,6 +181,10 @@ main { display: flex; flex-direction: column; }
 body.is-live #live { order: 0; }
 body.is-live #setupBody, body.is-live .startbar { display: none; }
 .live-actions { margin-top: var(--sp-1); }
+/* The question asked before a cold engine is loaded: what it costs, and a way to say no */
+.gate { border: 1px solid var(--amber); background: var(--panel-2); border-radius: var(--r-md); padding: var(--sp-3) var(--sp-4); margin: 0 0 var(--sp-3); }
+.gate-text { margin: 0 0 var(--sp-1); font-size: var(--fs-md); color: var(--paper); }
+.gate .row { margin-bottom: 0; }
 /* Live view: the transcript on the left, levels and stats beside it on a wide screen */
 .live-grid { display: grid; grid-template-columns: 1fr; gap: var(--sp-3) var(--sp-5); }
 .live-main, .live-side { min-width: 0; }

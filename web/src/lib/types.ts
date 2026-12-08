@@ -350,7 +350,7 @@ export interface ModelCard {
   key_features: string[];
   badges: Badge[]; // Sprint 0 §0.7
   // Sprint J1: what this model's architecture supports (subset of
-  // "text" | "vision" | "audio"), independent of any one config's ability
+  // "text" | "vision" | "audio" | "video"), independent of any one config's ability
   // to deliver it — see ConfigCard.modalities for the narrowed, config-
   // scoped view.
   modalities: string[];
@@ -888,7 +888,6 @@ export interface DashboardLayout {
 export interface SystemSettings {
   listen: string;
   router_listen: string;
-  mcp_listen: string;
   db_path: string;
   tts_unit: string;
   models_dir: string;
@@ -919,7 +918,6 @@ export interface SystemSettings {
 export interface SystemSettingsUpdate {
   listen?: string;
   router_listen?: string;
-  mcp_listen?: string;
   db_path?: string;
   tts_unit?: string;
   models_dir?: string;
@@ -1316,7 +1314,10 @@ export interface IdentityLinkCreateRequest {
 
 // API-key management
 
+/** Every kind a listed key can have. "mcp" is retired (the MCP server was removed on 2026-12-03): old rows are still listed so they can be revoked. */
 export type APIKeyKind = "forge" | "router" | "mcp";
+/** The kinds a new key can be created with. */
+export type CreatableAPIKeyKind = Exclude<APIKeyKind, "mcp">;
 
 export interface APIKey {
   keyid: string;
@@ -1335,7 +1336,7 @@ export interface APIKeysResponse {
 }
 
 export interface APIKeyCreateRequest {
-  kind: APIKeyKind;
+  kind: CreatableAPIKeyKind;
   name: string;
   role?: Role;
   /** Preferred consumer label shown on slot attribution when set. */
@@ -1602,7 +1603,7 @@ export interface CatalogModel {
   logo: string;
   logo_dark: string;
   key_features: string[];
-  // Sprint J1 — subset of "text" | "vision" | "audio".
+  // Sprint J1 — subset of "text" | "vision" | "audio" | "video".
   modalities: string[];
   // ADR-0021 — subset of "text" | "audio" | "decisions"; always present on
   // read, empty/absent on write means ["text"].
@@ -2847,7 +2848,6 @@ export interface SmithSettings {
     disk_crit_pct: number;
     device_lost_window_minutes: number;
     build_refresh_behind_n: number;
-    compressor_failopen_warn_pct: number;
   };
   web: SmithWebSettings;
   tools: SmithToolsSettings;

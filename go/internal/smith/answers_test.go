@@ -221,8 +221,8 @@ func TestAnswer_ListingPendingActions(t *testing.T) {
 	ctx := context.Background()
 	// Seed a pending action.
 	_, err := s.CreateAction(ctx, ActionDraft{
-		Kind: KindRestartForgeUnit, Title: "Restart forge-stt",
-		Risk: RiskLow, Detail: []byte(`{"unit":"forge-stt"}`), CreatedBy: "smith",
+		Kind: KindRestartForgeUnit, Title: "Restart forge-comfyui",
+		Risk: RiskLow, Detail: []byte(`{"unit":"forge-comfyui"}`), CreatedBy: "smith",
 	})
 	if err != nil {
 		t.Fatalf("CreateAction: %v", err)

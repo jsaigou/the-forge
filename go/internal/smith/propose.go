@@ -61,18 +61,14 @@ type proposer func(env *CheckEnv, f Finding, br BrainResolution) []ActionDraft
 // what a mode *ought* to be, and inventing that heuristic is exactly what
 // "propose, never do" is meant to avoid. settings_change entries are
 // deliberately rare — only for deterministic, operator-framed decisions
-// where the threshold and proposed value are both known; the first such
-// entry is compressor_failopen (Sprint D, budget increase).
+// where the threshold and proposed value are both known.
 var proposers = map[string]proposer{
-	"always_on_ports":         proposeRestartDownService,
-	"compressor_reachability": proposeRestartCompressorProxy,
-	"compressor_failopen":     proposeFailOpenBudgetIncrease,
-	"slot_agreement":          proposeReconcileOrphanSlot,
-	"kernel_params":           proposeKernelParamsRunbook,
-	"gtt_ceiling":             proposeFreeMemoryRunbook,
-	"binary_versions":         proposeRebuildRunbook,
-	"comfyui_prune":           proposeComfyUIDelete,
-	"binary_paths":            proposeRestoreUnitLauncher,
+	"slot_agreement":  proposeReconcileOrphanSlot,
+	"kernel_params":   proposeKernelParamsRunbook,
+	"gtt_ceiling":     proposeFreeMemoryRunbook,
+	"binary_versions": proposeRebuildRunbook,
+	"comfyui_prune":   proposeComfyUIDelete,
+	"binary_paths":    proposeRestoreUnitLauncher,
 }
 
 // evidenceAs reads ev[key] as T. In-process (the common case: proposeFrom
@@ -100,101 +96,10 @@ func evidenceAs[T any](ev map[string]any, key string) T {
 
 // ── evidence shapes (json-tag-compatible with each check's Evidence map) ───
 
-type downPort struct {
-	Service string `json:"service"`
-	Port    int    `json:"port"`
-}
-
-type compressorDown struct {
-	Service string `json:"service"`
-	Unit    string `json:"unit"`
-	Port    int    `json:"port"`
-	Active  bool   `json:"active"`
-	PortUp  bool   `json:"port_up"`
-}
-
 type slotMismatch struct {
 	Slot          string `json:"slot"`
 	SchedulerMode string `json:"scheduler_mode"`
 	UnitMode      string `json:"unit_mode"`
-}
-
-// servicePortUnit maps runAlwaysOnPorts' cfg.Ports key (the "service" field
-// in its "down" evidence) to the real systemd unit name. Any key not in
-// this map has no safe unit mapping and is skipped, never guessed.
-var servicePortUnit = map[string]string{
-	"stt":       "forge-stt",
-	"embedding": "forge-embedding",
-	"aligner":   "forge-aligner",
-}
-
-// ── proposers ────────────────────────────────────────────────────────────
-
-// proposeRestartDownService turns always_on_ports' down list into
-// restart_forge_unit proposals, one per resolvable+allowed down service.
-func proposeRestartDownService(env *CheckEnv, f Finding, _ BrainResolution) []ActionDraft {
-	if f.Severity != SeverityWarn {
-		return nil
-	}
-	cfg := env.cfg()
-	var out []ActionDraft
-	for _, d := range evidenceAs[[]downPort](f.Evidence, "down") {
-		unit, ok := servicePortUnit[d.Service]
-		if !ok {
-			continue // unknown service key — no safe unit mapping, skip
-		}
-		if allowed, _ := restartAllowed(cfg, unit); !allowed {
-			continue
-		}
-		detail, err := json.Marshal(map[string]any{
-			"unit": unit, "reason": fmt.Sprintf("service %q not listening on port %d", d.Service, d.Port),
-		})
-		if err != nil {
-			continue
-		}
-		out = append(out, ActionDraft{
-			Kind:      KindRestartForgeUnit,
-			Title:     "Restart " + unit + " (not listening)",
-			Risk:      RiskLow,
-			Detail:    detail,
-			DedupeKey: KindRestartForgeUnit + ":" + unit,
-		})
-	}
-	return out
-}
-
-// proposeRestartCompressorProxy turns headroom_health's down list into
-// restart_forge_unit proposals, one per unhealthy proxy.
-func proposeRestartCompressorProxy(env *CheckEnv, f Finding, _ BrainResolution) []ActionDraft {
-	if f.Severity != SeverityWarn && f.Severity != SeverityCrit {
-		return nil
-	}
-	cfg := env.cfg()
-	var out []ActionDraft
-	for _, d := range evidenceAs[[]compressorDown](f.Evidence, "down") {
-		if d.Unit == "" {
-			continue
-		}
-		if allowed, _ := restartAllowed(cfg, d.Unit); !allowed {
-			continue
-		}
-		detail, err := json.Marshal(map[string]any{
-			"unit": d.Unit,
-			"reason": fmt.Sprintf("compressor proxy %q unhealthy (active=%v, port_up=%v)",
-				d.Service, d.Active, d.PortUp),
-		})
-		if err != nil {
-			continue
-		}
-		out = append(out, ActionDraft{
-			Kind:      KindRestartForgeUnit,
-			Title:     "Restart compressor proxy " + d.Service,
-			Risk:      RiskLow,
-			Detail:    detail,
-			DedupeKey: KindRestartForgeUnit + ":" + d.Unit,
-		})
-	}
-	return out
 }
 
 // unitExecMiss mirrors checks_paths.go's runBinaryPaths evidence shape for
@@ -247,62 +152,6 @@ func proposeRestoreUnitLauncher(env *CheckEnv, f Finding, _ BrainResolution) []A
 		})
 	}
 	return out
-}
-
-// proposeFailOpenBudgetIncrease proposes raising the compressor fail-open
-// budget when the fail-open rate exceeds the threshold (Sprint D). The
-// budget is a deterministic, operator-framed decision: current + 1000ms,
-// capped at 10000ms. Creates a KindSettingsChange proposal requiring
-// operator approval — not auto-executed, not on the autonomy list.
-//
-// DedupeKey is on the setting itself (not the proposed value) — found live
-// 2026-08-27: without one, createOrReuseProposal (propose.go) always
-// inserts fresh since an empty DedupeKey skips the reuse lookup entirely,
-// so every sweep that re-observed the same warn finding (the setting change
-// is never auto-applied, so the underlying rate never moves until an
-// operator approves) stacked up a brand-new pending proposal instead of
-// reusing the one already waiting for review.
-func proposeFailOpenBudgetIncrease(env *CheckEnv, f Finding, _ BrainResolution) []ActionDraft {
-	if f.Severity != SeverityWarn {
-		return nil
-	}
-	const (
-		stepMS  = 1000
-		ceiling = 10000
-	)
-
-	raw, err := env.Store.Settings().Get(context.Background(), SettingFailOpenBudgetMS)
-	current := 2000 // forge-compress default
-	if err == nil {
-		_ = json.Unmarshal(raw, &current)
-	}
-
-	if current >= ceiling {
-		return nil // already at ceiling
-	}
-
-	proposed := current + stepMS
-	if proposed > ceiling {
-		proposed = ceiling
-	}
-
-	val, _ := json.Marshal(proposed)
-	detail, _ := json.Marshal(settingsChangeDetail{
-		Key:   SettingFailOpenBudgetMS,
-		Value: val,
-		Reason: fmt.Sprintf(
-			"%s — the compressor is falling open (skipping compression and passing the request through uncompressed) because it's hitting the wall-clock budget before it finishes. Raising the budget gives it more time to complete instead of bailing out.",
-			f.Summary,
-		),
-	})
-
-	return []ActionDraft{{
-		Kind:      KindSettingsChange,
-		Title:     fmt.Sprintf("Raise compressor fail-open budget from %dms to %dms", current, proposed),
-		Detail:    detail,
-		Risk:      RiskLow,
-		DedupeKey: KindSettingsChange + ":" + SettingFailOpenBudgetMS,
-	}}
 }
 
 // proposeReconcileOrphanSlot turns slot_agreement's mismatch list into

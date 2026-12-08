@@ -43,6 +43,10 @@ needed.
    launcher that maps the occupant's launch kind to a binary under an allow-listed root. Kinds: `llama-server`, `qwen-tts-server`, `qwen3-asr-server`,
    `aligner`, `kokoro` (fixed port 8880, so at most one), and `catalog-config`. Parameters are typed and validated in Go and again by the launcher; the
    env file the daemon writes never carries a command line.
+   **Amended 2026-12-01** (installer embeddings, `docs/installer-pool-stt-embedding-proposal.md`): a llama-server, for either llama.cpp
+   kind, may be any program of that name under the engine root, not only under the reference host's llama.cpp tree. A `llama-server`
+   engine names it with `bin` (or, as before, `build`). A `bin` must also pass the catalog's build guard (`catalog.build_roots`) when
+   saved and at every load; a pooled catalog config's llama-server is checked by the same guard at load.
 3. **One catalog model, one owner.** A `catalog-config` occupant runs a catalog config exactly as an LLM slot would (merged args, args file, `n_ctx`
    verified after start). A model is either an engine in a dedicated slot or an LLM-slot model, never both: the engine and the scheduler refuse to load a pooled config
    into an LLM slot (the API answers 409 `specialist_owned_config` up front), and a0 routes requests for it to the pool member.
@@ -126,6 +130,14 @@ that a row's engine had to stay Always on; the daemon rendered forge-tts's envir
   backend, so no engine is evicted under an in-flight request (a lease expires on its own after ten minutes; `viaPool` renews it while a response is open). This closes
   the gap noted in Consequences ("non-catalog engines are not probed for in-flight requests").
 - `tts.engines` was migrated once into `tts.defaults` when the daemon started (each enabled row's engine became the default for its kind) and then removed.
+
+## Addendum, 2026-12-02: llama.cpp speech engines
+
+A `llama-server` engine can serve speech-to-text (Qwen3-ASR through its `mmproj`). Two optional parameters keep it from competing with the language
+models: `cache_ram` (MiB of past prompts the server keeps; 0 turns the cache off, which otherwise grew to 15 GiB) and `cpu_only` (no layers and no
+encoder on the graphics chip). Measured on ForgeHost with the largest language model loaded: processor only, 16k context, 16-bit cache, 2.7 GiB, and
+the language model's speed unchanged (docs/installer-pool-stt-embedding-proposal.md). The router shapes requests for such an engine
+(docs/llm-router.md).
 
 ## Alternatives considered
 

@@ -55,6 +55,18 @@ type ComfyUISeam struct {
 	Stop func(ctx context.Context) error
 }
 
+// SpecialistSeam is what the scheduler needs to treat an idle on-demand
+// specialist-pool member as an evictable memory holder. The pool decides
+// which members are reclaimable (running, idle past its threshold, no
+// request in flight, no lease) and the engine's FitPlan proposes them
+// (Plan.EvictSpecialists) only when the loaded LLM slots cannot free
+// enough; this seam executes the unload. Nil = specialist eviction is
+// unavailable (the plan then refuses rather than proposing it).
+type SpecialistSeam struct {
+	// Unload stops the pool member in slot and waits for the unit to stop.
+	Unload func(ctx context.Context, slot string) error
+}
+
 // Footprints is optionally implemented by the Engine seam to expose
 // per-slot resident-footprint estimates for smallest-footprint-first
 // eviction ordering (V4's engine._slot_footprint_mb). engine.Manager keeps
@@ -139,6 +151,11 @@ type Deps struct {
 	// queue-idle probe all run before a stop is attempted.
 	ComfyUI *ComfyUISeam
 
+	// Specialist, when set, lets placement unload an idle on-demand
+	// specialist-pool member when FitPlan says its memory is needed (see
+	// SpecialistSeam). The pool has already gated the candidate.
+	Specialist *SpecialistSeam
+
 	// Now, PollInterval, DefaultTimeout, Logf are test/tuning knobs.
 	// Defaults: time.Now, 500ms (V4's poll cadence), 150s (V4's
 	// ensure_loaded timeout), and a no-op logger.
@@ -151,7 +168,7 @@ type Deps struct {
 // Core is the in-process scheduler (Phase 5). One mutex guards all
 // scheduler state — queue, reservations, config, and the load-in-flight
 // flag. There is no slots.json, no queue.json, and no file locking:
-// dashboard, a0, and MCP all share this one instance (design decision 3).
+// dashboard and a0 all share this one instance (design decision 3).
 //
 // The actual GPU operation (evict + load) runs *outside* the mutex, gated
 // by the loadBusy flag, so a minutes-long model load never blocks Status()
@@ -260,8 +277,8 @@ func New(deps Deps) (*Core, error) {
 // port/slot mappings). Idempotent: an already-loaded model returns
 // immediately without touching the queue.
 //
-// This is the single entry point A0's on-demand path, MCP's ensure_loaded
-// tool, and the dashboard share — one scheduler, many callers, contending
+// This is the single entry point A0's on-demand path
+// and the dashboard share — one scheduler, many callers, contending
 // through the exact same code path (V4 parity).
 func (c *Core) EnsureLoaded(ctx context.Context, req EnsureRequest) (Ticket, error) {
 	if req.Model == "" {
@@ -456,14 +473,14 @@ func (c *Core) attemptLoad(ctx context.Context, req EnsureRequest, cfg Config, r
 	if slot := c.findLoaded(req.Model, req.TargetSlot); slot != "" {
 		return loadOutcome{terminal: true, success: true, slot: slot}
 	}
-	// A load the scheduler did not start (dashboard, MCP, CLI) is running: wait for it. Placing now would be refused by the engine
+	// A load the scheduler did not start (dashboard, CLI) is running: wait for it. Placing now would be refused by the engine
 	// (the config is already active) or start a second copy.
 	if slot := c.findLoading(req.Model, req.TargetSlot); slot != "" {
 		return loadOutcome{message: fmt.Sprintf("%s is already loading on %s", req.Model, slot)}
 	}
 
 	pl := c.place(ctx, req.Model, req.TargetSlot, cfg, reservations, horizon)
-	if pl.slot == "" && !pl.evictComfy {
+	if pl.slot == "" && !pl.evictComfy && len(pl.evictSpecialists) == 0 {
 		return loadOutcome{terminal: pl.terminal, message: pl.message, reason: pl.reason}
 	}
 
@@ -478,6 +495,12 @@ func (c *Core) attemptLoad(ctx context.Context, req EnsureRequest, cfg Config, r
 		c.routeSync(evictSlot, "")
 	}
 
+	if len(pl.evictSpecialists) > 0 {
+		if err := c.unloadSpecialistsForMemory(ctx, req.Model, pl.evictSpecialists); err != nil {
+			return loadOutcome{message: err.Error()}
+		}
+	}
+
 	if pl.evictComfy {
 		if err := c.stopComfyForMemory(ctx, req.Model); err != nil {
 			return loadOutcome{message: err.Error()}
@@ -486,7 +509,7 @@ func (c *Core) attemptLoad(ctx context.Context, req EnsureRequest, cfg Config, r
 
 	// The plan rested on an estimate of what each eviction gives back. Admit the load on a fresh measurement, so a short estimate cannot put
 	// a model on top of memory that is still held; the next poll plans again from what is true now.
-	if len(pl.evict) > 0 || pl.evictComfy {
+	if len(pl.evict) > 0 || pl.evictComfy || len(pl.evictSpecialists) > 0 {
 		fit, err := c.d.Engine.FitPlan(req.Model)
 		if err != nil {
 			return loadOutcome{message: fmt.Sprintf("fit check after eviction failed: %v", err), reason: ReasonFitProbeFailed}
@@ -504,6 +527,25 @@ func (c *Core) attemptLoad(ctx context.Context, req EnsureRequest, cfg Config, r
 	c.routeSync(pl.slot, req.Model)
 	c.d.Logf("sched: loaded %s into %s for %s", req.Model, pl.slot, req.RequestedBy)
 	return loadOutcome{terminal: true, success: true, slot: pl.slot}
+}
+
+// unloadSpecialistsForMemory stops the idle on-demand specialist-pool
+// members FitPlan named, freeing their memory for a waiting load. The pool
+// has already established that each is idle, has no request in flight and
+// holds no lease, so this is execution only. A failure is transient: the
+// member is still resident, nothing was lost, and the caller re-polls.
+func (c *Core) unloadSpecialistsForMemory(ctx context.Context, model string, slots []string) error {
+	seam := c.d.Specialist
+	if seam == nil || seam.Unload == nil {
+		return fmt.Errorf("not enough VRAM to load %s: idle specialist(s) %v would free the needed memory but specialist eviction is not wired", model, slots)
+	}
+	for _, slot := range slots {
+		if err := seam.Unload(ctx, slot); err != nil {
+			return fmt.Errorf("unload idle specialist in %s to free memory for %s: %v", slot, model, err)
+		}
+		c.d.Logf("sched: unloaded idle specialist in %s to free memory for %s", slot, model)
+	}
+	return nil
 }
 
 // stopComfyForMemory stops the ComfyUI service to release its GPU memory
@@ -675,7 +717,7 @@ func validateConfig(cfg Config) error {
 // SmallJobFromHint reports whether a request with the given input-token
 // hint qualifies for the priority queue-jump under cfg. V4 derived this
 // inside the scheduler from token_hint; the frozen V5 EnsureRequest
-// carries the resolved SmallJob bool instead, so callers (httpapi, MCP,
+// carries the resolved SmallJob bool instead, so callers (httpapi,
 // a0) resolve it with this helper. V4 parity: an absent hint is 0, and 0
 // is small — a caller that declares nothing gets small-job treatment.
 func SmallJobFromHint(cfg Config, tokenHint int) bool {

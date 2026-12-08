@@ -1454,12 +1454,22 @@ a.go.loaded { cursor: pointer; }
   background: var(--bg-2); border: 1px solid var(--border); border-radius: 8px; color: var(--text);
   padding: 8px 10px; font-family: var(--ui); font-size: 13px; resize: vertical; min-height: 64px;
 }
-.form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 14px; }
+/* minmax(0, …), not a bare 1fr: a bare track cannot shrink below its widest content, so one long <option> (a model file
+   path) used to push the whole page wider than the window. */
+.form-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; margin-bottom: 14px; }
+.form-grid > * { min-width: 0; }
+.form-row input, .form-row select, .form-row textarea { max-width: 100%; }
+.form-row select { min-width: 0; } /* also inside a flex row beside a button */
+/* The catalog's tables have fixed-width columns: each scrolls on its own, not the whole page. A scroller clips both
+   ways, so its delete warning sits beside the button instead of above it, with room below the last row. */
+.cat-table { overflow-x: auto; padding-bottom: 24px; }
+.cat-table > .qrow:first-of-type { border-top: 1px solid var(--border); }
+.cat-table .confirm-warning { top: 50%; bottom: auto; right: calc(100% + 8px); transform: translateY(-50%); }
 /* Sprint 12: the Danger Zone's path/URL fields (icons_dir, embedding_url,
    trusted_cidrs…) read poorly split across two narrow columns — a single
    full-width column, opt-in per grid rather than fighting .form-grid's
    default with inline styles everywhere it's needed. */
-.form-grid.wide { grid-template-columns: 1fr; }
+.form-grid.wide { grid-template-columns: minmax(0, 1fr); }
 .form-actions { display: flex; gap: 10px; justify-content: flex-end; }
 .btn { font-size: 12.5px; font-weight: 600; border-radius: 4px; padding: 8px 14px; cursor: pointer; border: 1px solid var(--border-strong); background: var(--panel-2); color: var(--text); }
 .btn.sm { font-size: 11px; padding: 4px 10px; border-radius: 4px; }
@@ -1727,7 +1737,7 @@ a.go.loaded { cursor: pointer; }
     scroll-snap-type: x proximity; scroll-padding-left: 12px; }
   .top .tabs .tab { scroll-snap-align: start; }
   .top .tabs::-webkit-scrollbar { display: none; }
-  .form-grid { grid-template-columns: 1fr; }
+  .form-grid { grid-template-columns: minmax(0, 1fr); }
   /* usability pass #2: side-by-side rows stack on narrow screens */
   .resources-row, .bays-row { flex-direction: column; }
   .provider-col { flex: 1 1 auto; width: 100%; }

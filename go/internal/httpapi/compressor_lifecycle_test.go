@@ -240,6 +240,7 @@ func TestProviderDeleteSharedProxyNotTornDownWhileReferenced(t *testing.T) {
 }
 
 func TestCompressorLifecycleRestartAndTeardown(t *testing.T) {
+	defer compressorctl.OverrideRetiredForTest(false)()
 	s, fh, sys := newProvisionedTestServer(t)
 	ctx := context.Background()
 	// Deliberately a legacy-shaped Unit ("headroom-external", not
@@ -281,6 +282,7 @@ func TestCompressorLifecycleRestartAndTeardown(t *testing.T) {
 }
 
 func TestCompressorLifecycleUnknownServiceNotFound(t *testing.T) {
+	defer compressorctl.OverrideRetiredForTest(false)()
 	s, _, _ := newProvisionedTestServer(t)
 	w := do(t, s, authedRequest("POST", "/api/v1/compressor/restart", strings.NewReader(`{"service":"nonexistent"}`)))
 	if w.Code != 404 {
@@ -289,6 +291,7 @@ func TestCompressorLifecycleUnknownServiceNotFound(t *testing.T) {
 }
 
 func TestCompressorLifecycleMissingServiceValidationError(t *testing.T) {
+	defer compressorctl.OverrideRetiredForTest(false)()
 	s, _, _ := newProvisionedTestServer(t)
 	w := do(t, s, authedRequest("POST", "/api/v1/compressor/restart", strings.NewReader(`{}`)))
 	if w.Code != 422 {

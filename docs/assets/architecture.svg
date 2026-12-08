@@ -26,7 +26,7 @@
       <text x="180" y="324">Your voice</text>
     </g>
     <g font-size="20" fill="#9aa3af">
-      <text x="180" y="146">OpenAI API or MCP</text>
+      <text x="180" y="146">OpenAI API</text>
       <text x="180" y="250">add, load, watch</text>
       <text x="180" y="354">talk-studio (set up by hand)</text>
     </g>

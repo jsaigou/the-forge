@@ -22,8 +22,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -151,9 +152,13 @@ const (
 // tailnet peers) — never a hardcoded default in code, same convention as
 // SettingModel.
 const (
-	SettingComfyUIEnabled      = "smith.comfyui.enabled"
-	SettingComfyUIURL          = "smith.comfyui.url"
-	SettingComfyUIUnit         = "smith.comfyui.unit"
+	SettingComfyUIEnabled = "smith.comfyui.enabled"
+	SettingComfyUIURL     = "smith.comfyui.url"
+	SettingComfyUIUnit    = "smith.comfyui.unit"
+	// SettingDuplexUnit names the systemd unit of the forge-duplex transport ("forge-duplex" on ForgeHost, a JSON string). duplex_readiness reads that unit
+	// through the collector, the way comfyui_health reads smith.comfyui.unit. The collector re-reads the setting on every probe cycle, so a
+	// changed value is probed from the next cycle with no restart. Unset: the transport is reported as "cannot verify".
+	SettingDuplexUnit          = "smith.duplex.unit"
 	SettingComfyUIModelRoots   = "smith.comfyui.model_roots"
 	SettingComfyUIWorkflowDirs = "smith.comfyui.workflow_dirs"
 	// SettingComfyUIKeepFiles is the operator-maintained exclusion list
@@ -202,11 +207,6 @@ const (
 	// compatibility failures, per the original design) — see
 	// allowedSmithSettingsKeys in execute.go.
 	SettingBuildRefreshWatchlist = "smith.build_refresh.watchlist"
-
-	// SettingFailOpenBudgetMS (Sprint D) is the per-proxy fail-open budget
-	// override (JSON integer, milliseconds). Written by smith's
-	// settings_change apply path; read by compressorctl's writeEnv.
-	SettingFailOpenBudgetMS = "smith.failopen_budget_ms"
 )
 
 // Brain resolution enum (docs/v5-smith.md §4.1).
@@ -476,7 +476,7 @@ type Thresholds struct {
 	DeviceLostWindowMinutes int `json:"device_lost_window_minutes"`
 
 	// Compressor* (Sprint 4, resource bounding + monitoring) tune
-	// ClassifyCompressorHealth — shared by the compressor_health check and
+	// ClassifyCompressorHealth — used by
 	// the Dashboard's Compressor tile (httpapi.compressorServiceRows), so both
 	// read the same judgment rather than two independently-tuned
 	// heuristics drifting apart. Deliberately slope-based, not an absolute
@@ -496,12 +496,6 @@ type Thresholds struct {
 	// stays VISIBLE as an info finding — it just doesn't propose a rebuild.
 	// Default 500 per operator instruction.
 	BuildRefreshBehindN int `json:"build_refresh_behind_n"`
-
-	// CompressorFailOpenWarnPct (Sprint D) is the fail-open rate threshold
-	// (%) above which smith warns and proposes raising the fail-open budget.
-	// Fail-open rate = fail_open_total / (requests + timeout + canceled)
-	// over a 1-hour rolling window. Default 10%.
-	CompressorFailOpenWarnPct float64 `json:"compressor_failopen_warn_pct"`
 }
 
 // DefaultThresholds is used when smith.thresholds is unset or unreadable.
@@ -509,8 +503,7 @@ func DefaultThresholds() Thresholds {
 	return Thresholds{
 		GTTWarnPct: 85, GTTCritPct: 95, DiskWarnPct: 85, DiskCritPct: 95, DeviceLostWindowMinutes: 15,
 		CompressorRSSWindowHours: 6, CompressorRSSGrowthWarnPct: 40, CompressorRestartsWarnPerHour: 3,
-		BuildRefreshBehindN:       500,
-		CompressorFailOpenWarnPct: 10,
+		BuildRefreshBehindN: 500,
 	}
 }
 
@@ -660,7 +653,7 @@ type Deps struct {
 	// convention as Placer-nil forcing high-risk/required in stampSelfEviction).
 	ProviderHealth func(ctx context.Context, provider string) (state string, err error)
 
-	// DialPort probes a loopback TCP port for the compressor health check —
+	// DialPort probes a loopback TCP port —
 	// proxy ports are dynamic compressor_proxies rows the collector's
 	// configured-ports map never dials. nil = real loopback dial.
 	DialPort func(port int) bool
@@ -793,17 +786,6 @@ type Deps struct {
 	// attribution.
 	Activity *activity.Registry
 
-	// CompressorProvisioner (Sprint D) writes a proxy's env file and
-	// restarts its systemd unit — the apply path for settings that forge-
-	// compress reads at startup (currently only FailOpenBudgetMS). nil ⇒
-	// KindSettingsChange proposals for those keys still write the settings
-	// store but skip the restart; the change takes effect on the next
-	// manual or reboot-driven restart. Narrow interface rather than the
-	// full *compressorctl.Provisioner — smith only needs Reconcile.
-	CompressorProvisioner interface {
-		Reconcile(ctx context.Context, row store.ProxyRow) error
-	}
-
 	// CmdlinePath overrides the kernel boot-params file (default
 	// /proc/cmdline). Tests point it at a fixture.
 	CmdlinePath string
@@ -817,6 +799,10 @@ type Deps struct {
 
 	// SpecialistProblems lists always-on specialist-pool members that should be running and are not (ADR-0022). nil = no pool.
 	SpecialistProblems func(ctx context.Context) []SpecialistProblem
+	// PoolMembers lists every specialist-pool slot with its state, for duplex_readiness (an on-demand engine is judged by what would stop its load,
+	// not by whether it is loaded). A nil func means nothing is wired; a wired func returns a nil slice while the pool is not up yet and a non-nil
+	// (possibly empty) slice once it is, and the check treats a nil result as "pool not up".
+	PoolMembers func(ctx context.Context) []PoolMember
 
 	// SpeechReport says what the node can do with speech (the speech_readiness check). nil = no engine pool.
 	SpeechReport func(ctx context.Context) (speechsetup.Report, error)
@@ -976,54 +962,26 @@ func (s *Smith) snapshot() *collector.Snapshot {
 	return s.d.Source.Current()
 }
 
-// loadedIdleChainMember scans the scheduler snapshot for a chain member
-// already loaded on a slot with idle time above brainChainIdleFloorS —
-// chain-preference order wins over slot order. A member that is loaded but
-// BUSY is skipped (never contend with active traffic); a member not loaded
-// at all is skipped (loading is ensureBrainLoaded's job). ok=false sends the
-// caller down the normal resolution path.
-func (s *Smith) loadedIdleChainMember(ctx context.Context, chain []string) (BrainResolution, bool) {
-	st := s.d.Sched.Status()
-	for _, member := range chain {
-		for slot, mode := range st.Slots {
-			if mode != member {
-				continue
-			}
-			idle, known := st.IdleSeconds[slot]
-			if !known || idle == nil || *idle < brainChainIdleFloorS {
-				break // loaded but busy/unknown — skip this member, try the next
-			}
-			return BrainResolution{
-				Resolution: BrainLocalSlot,
-				Model:      member,
-				Slot:       slot,
-				Detail: fmt.Sprintf("brain chain: %s already loaded and idle (%.0fs) on %s — zero load wait (settings: %s)",
-					member, *idle, strings.ToUpper(slot), SettingBrainChain),
-			}, true
-		}
-	}
-	return BrainResolution{}, false
-}
-
-// Brain resolves where smith's own inference runs (docs/v5-smith.md §4.1):
-// with a brain chain provisioned (smith.brain_chain, S5), any chain member
-// already loaded AND idle on a slot answers directly — zero load wait, in
-// chain-preference order, never contending with active traffic; otherwise
-// the effective model is chain[0] when a chain exists, else smith.model →
-// Catalog.ConfigByName hit = local (slot via sched.Status), Catalog.
-// ListOfferings WireModel hit = remote offering, neither = deterministic_
-// only. Pure reads; never triggers a load (that's ensureBrainLoaded), never
-// evicts anything for a brain.
+// Brain resolves where smith's own inference runs (docs/v5-smith.md §4.1).
+// With a brain chain (smith.brain_chain) the order is the priority: the first
+// member loaded on a slot answers, busy or not, and chain[0] is the effective
+// model when none is. Without one it is smith.model. A Catalog.ConfigByName
+// hit = local (slot via sched.Status), a Catalog.ListOfferings WireModel hit =
+// remote offering, neither = deterministic_only. Pure reads; never triggers a
+// load (that's ensureBrainLoaded), never evicts anything for a brain.
 func (s *Smith) Brain(ctx context.Context) BrainResolution {
-	chain := s.BrainChain(ctx)
-	if len(chain) > 0 && s.d.Sched != nil {
-		if br, ok := s.loadedIdleChainMember(ctx, chain); ok {
-			return br
-		}
-	}
 	model := s.settingModel(ctx)
-	if len(chain) > 0 {
+	if chain := s.activeBrainChain(ctx); len(chain) > 0 {
 		model = chain[0]
+		if s.d.Sched != nil {
+			slots := s.d.Sched.Status().Slots
+			for _, member := range chain {
+				if slices.Contains(slices.Collect(maps.Values(slots)), member) {
+					model = member
+					break
+				}
+			}
+		}
 	}
 	if model == "" {
 		return BrainResolution{
@@ -1084,6 +1042,28 @@ func (s *Smith) Brain(ctx context.Context) BrainResolution {
 		Model:      model,
 		Detail:     "model " + model + " resolves to no local config or enabled offering",
 	}
+}
+
+// activeBrainChain is BrainChain, set aside while smith.model names a remote
+// offering that is not in it: the self-eviction handoff moves smith off this
+// host by writing smith.model, and the chain must not override that.
+func (s *Smith) activeBrainChain(ctx context.Context) []string {
+	chain := s.BrainChain(ctx)
+	model := s.settingModel(ctx)
+	if len(chain) == 0 || model == "" || slices.Contains(chain, model) || s.d.Catalog == nil {
+		return chain
+	}
+	offerings, err := s.d.Catalog.ListOfferings(ctx)
+	if err != nil {
+		s.logf("brain chain: list offerings: %v", err)
+		return chain
+	}
+	for _, o := range offerings {
+		if o.Enabled && o.WireModel == model {
+			return nil
+		}
+	}
+	return chain
 }
 
 // settingModel reads smith.model ("" when unset/unreadable). The settings KV
@@ -1285,9 +1265,14 @@ func (s *Smith) ComfyUIUnit(ctx context.Context) string {
 	return s.settingString(ctx, SettingComfyUIUnit)
 }
 
+// DuplexUnit reads smith.duplex.unit ("" when unset).
+func (s *Smith) DuplexUnit(ctx context.Context) string {
+	return s.settingString(ctx, SettingDuplexUnit)
+}
+
 // ComfyUIURL reads smith.comfyui.url (e.g. "http://127.0.0.1:3001").
 func (s *Smith) ComfyUIURL(ctx context.Context) string {
-	return s.settingString(ctx, SettingComfyUIURL)
+	return strings.TrimRight(s.settingString(ctx, SettingComfyUIURL), "/")
 }
 
 // ComfyUIModelRoots reads smith.comfyui.model_roots — deliberately a list
@@ -1336,14 +1321,6 @@ func (s *Smith) BrainChain(ctx context.Context) []string {
 	}
 	return out
 }
-
-// brainChainIdleFloorS is the minimum idle seconds for a loaded slot to
-// count as "already loaded and idle" in the brain-chain preference scan —
-// low enough that a resident brain is normally usable, high enough to never
-// grab a slot serving active traffic. Deliberately NOT smith.turn_budget-
-// style configurable in v1; S1's eviction threshold (180s default) remains
-// the scheduler's own concern.
-const brainChainIdleFloorS = 30.0
 
 // ComfyUIWorkflowDirs reads smith.comfyui.workflow_dirs.
 func (s *Smith) ComfyUIWorkflowDirs(ctx context.Context) []string {
@@ -1417,13 +1394,12 @@ func (s *Smith) Thresholds(ctx context.Context) Thresholds {
 		return out
 	}
 	var v struct {
-		GTTWarnPct                *float64 `json:"gtt_warn_pct"`
-		GTTCritPct                *float64 `json:"gtt_crit_pct"`
-		DiskWarnPct               *float64 `json:"disk_warn_pct"`
-		DiskCritPct               *float64 `json:"disk_crit_pct"`
-		DeviceLostWindowMinutes   *int     `json:"device_lost_window_minutes"`
-		BuildRefreshBehindN       *int     `json:"build_refresh_behind_n"`
-		CompressorFailOpenWarnPct *float64 `json:"compressor_failopen_warn_pct"`
+		GTTWarnPct              *float64 `json:"gtt_warn_pct"`
+		GTTCritPct              *float64 `json:"gtt_crit_pct"`
+		DiskWarnPct             *float64 `json:"disk_warn_pct"`
+		DiskCritPct             *float64 `json:"disk_crit_pct"`
+		DeviceLostWindowMinutes *int     `json:"device_lost_window_minutes"`
+		BuildRefreshBehindN     *int     `json:"build_refresh_behind_n"`
 	}
 	if err := json.Unmarshal(raw, &v); err != nil {
 		return out
@@ -1443,7 +1419,6 @@ func (s *Smith) Thresholds(ctx context.Context) Thresholds {
 	if v.BuildRefreshBehindN != nil && *v.BuildRefreshBehindN > 0 {
 		out.BuildRefreshBehindN = *v.BuildRefreshBehindN
 	}
-	applyPct(&out.CompressorFailOpenWarnPct, v.CompressorFailOpenWarnPct)
 	return out
 }
 

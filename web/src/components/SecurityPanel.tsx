@@ -28,7 +28,7 @@ import {
 } from "../lib/queries";
 import { useSession } from "../lib/session";
 import { useStepUpGate } from "../lib/useStepUpGate";
-import type { APIKeyKind, AuthConfigPutRequest, AuthFactor, AuthNetworkProvider, Role } from "../lib/types";
+import type { AuthConfigPutRequest, AuthFactor, AuthNetworkProvider, CreatableAPIKeyKind, Role } from "../lib/types";
 import { DangerZone } from "../settings/DangerZone";
 import { Field } from "../settings/Field";
 import { SECURITY_DANGER_FIELDS } from "../settings/fields";
@@ -88,7 +88,8 @@ const POLICY_RESOURCES: { key: string; labelKey: string }[] = [
 
 const FACTORS: AuthFactor[] = ["network", "password", "totp", "passkey"];
 
-const KEY_KINDS: APIKeyKind[] = ["forge", "router", "mcp"];
+// "mcp" is not offered: the MCP server was removed on 2026-12-03. Existing mcp keys still appear in the table below so they can be revoked.
+const KEY_KINDS: CreatableAPIKeyKind[] = ["forge", "router"];
 const ROLES: Role[] = ["viewer", "operator", "admin"];
 const NETWORK_PROVIDERS: AuthNetworkProvider[] = ["tailscale", "forward_auth_header", "none"];
 
@@ -384,7 +385,7 @@ function APIKeys({ canAdmin }: { canAdmin: boolean }) {
   const [error, setError] = useState<string | null>(null);
   const [newToken, setNewToken] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
-  const [draftKind, setDraftKind] = useState<APIKeyKind>("forge");
+  const [draftKind, setDraftKind] = useState<CreatableAPIKeyKind>("forge");
   const [draftName, setDraftName] = useState("");
   const [draftDisplayName, setDraftDisplayName] = useState("");
   const [draftRole, setDraftRole] = useState<Role>("viewer");
@@ -492,7 +493,7 @@ function APIKeys({ canAdmin }: { canAdmin: boolean }) {
           creating ? (
             <div className="form-grid sec-top">
               <label className="form-row">{t("api_keys.field_kind")}
-                <select value={draftKind} onChange={(e) => setDraftKind(e.target.value as APIKeyKind)}>
+                <select value={draftKind} onChange={(e) => setDraftKind(e.target.value as CreatableAPIKeyKind)}>
                   {KEY_KINDS.map((k) => <option key={k} value={k}>{k}</option>)}
                 </select>
               </label>

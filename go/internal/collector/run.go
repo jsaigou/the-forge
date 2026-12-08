@@ -53,6 +53,9 @@ type Options struct {
 	// like forge-tts/-embedding/-stt whose names live outside the V5
 	// config schema; Phase 9 wires them).
 	ExtraUnits []string
+	// ExtraUnitsFunc names units that are only known at run time (an operator setting). It is called on every probe cycle, like Bookmarks and
+	// CompressorUnits, so a value set or changed while the daemon runs is probed from the next cycle with no restart. nil adds none.
+	ExtraUnitsFunc func() []string
 
 	// Bookmarks supplies server-side-health bookmarks (store-backed).
 	Bookmarks func() []BookmarkProbe
@@ -396,6 +399,11 @@ func (c *Collector) unitNames(cfg *config.Config) []string {
 	}
 	for _, u := range c.o.ExtraUnits {
 		add(u)
+	}
+	if c.o.ExtraUnitsFunc != nil {
+		for _, u := range c.o.ExtraUnitsFunc() {
+			add(u)
+		}
 	}
 	// Compressor proxy units are dynamic (created/removed at runtime via
 	// POST/teardown, Phase 9b) rather than config-derived, so they're

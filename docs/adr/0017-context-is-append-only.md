@@ -1,6 +1,8 @@
 # Context is append-only: reduce what is created, never edit what exists
 
-Status: proposed.
+**Status update (2026-12-01):** the direction is in force: `CLAUDE.md` states it as a working rule, the creation ledger is live and `forge-compress` is retired from the request path (`progress.md`, 2026-10-04 to 06).
+
+Status: **accepted** (marked 2026-12-01 by the operator; proposed 2026-10-04).
 
 ## Context
 

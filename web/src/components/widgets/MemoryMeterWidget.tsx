@@ -12,10 +12,7 @@ import { useConfigCards, useSchedulerStatus, useStatus } from "../../lib/queries
 function friendlyUnit(unit: string, t: (key: string, opts?: Record<string, unknown>) => string): string {
   const known: Record<string, string> = {
     "ai-mode-comfyui": t("memory_meter.unit_comfyui"),
-    "forge-embedding": t("memory_meter.unit_embedding"),
-    "forge-stt": t("memory_meter.unit_stt"),
     "forge-tts": t("memory_meter.unit_tts"),
-    "forge-aligner": t("memory_meter.unit_aligner"),
     forge: t("memory_meter.unit_forge"),
   };
   if (known[unit]) return known[unit];

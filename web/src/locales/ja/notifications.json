@@ -1,0 +1,38 @@
+{
+  "title": "通知",
+  "bell": "通知",
+  "bell_unread_other": "通知: 未確認{{count}}件",
+  "loading": "通知を読み込み中…",
+  "load_failed": "通知を読み込めませんでした。",
+  "empty": "対応が必要なものはありません。",
+  "show_dismissed": "閉じた通知も表示",
+  "acknowledge": "確認済みにする",
+  "acknowledge_all": "すべて確認済みにする({{count}}件)",
+  "dismiss": "この通知を閉じる",
+  "acknowledge_failed": "この通知を確認済みにできませんでした: {{reason}}",
+  "dismiss_failed": "この通知を閉じられませんでした: {{reason}}",
+  "acknowledge_all_failed": "通知を確認済みにできませんでした: {{reason}}",
+  "close": "閉じる",
+  "ask_smith_title": "{{code}}についてsmithに質問",
+  "occurrences_other": "{{count}}回",
+  "first_seen": "初回: {{when}}",
+  "state": {
+    "new": "新着",
+    "acknowledged": "確認済み",
+    "dismissed": "閉じた通知"
+  },
+  "severity": {
+    "info": "情報",
+    "warn": "警告",
+    "crit": "重大"
+  },
+  "codes": {
+    "INFERENCE_HANG": { "title": "推論が停止している可能性があります" },
+    "GTT_HIGH": { "title": "GPUメモリ(GTT)がほぼ満杯です" },
+    "SLOT_ERROR_STORM": { "title": "スロットでエラーが多発しています" },
+    "UNIT_OOM": { "title": "サービスがメモリ不足で強制終了されました" },
+    "UNIT_CRASH": { "title": "サービスがクラッシュしました" },
+    "UNIT_RESTARTED": { "title": "サービスが再起動しました" },
+    "DUPLEX_LOAD_BLOCKED": { "title": "音声対話エンジンを読み込めませんでした" }
+  }
+}

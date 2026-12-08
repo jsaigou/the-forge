@@ -126,14 +126,39 @@
       "ok": "the catalog rebuilds the same launch as {{count}} armed row(s)"
     },
     "launcher_matches_embedded": {
-      "differs": "installed launcher {{path}} differs from the shim embedded in this forge binary — it will not be overwritten; compare and reinstall deliberately (+{{more_count}} more)",
-      "ok": "{{count}} installed slot launcher(s) match the embedded shim"
+      "differs": "installed launcher {{path}} differs from the copy embedded in this forge binary — it will not be overwritten; compare and reinstall deliberately (+{{more_count}} more)",
+      "ok": "{{count}} installed launcher(s) match the embedded copy"
     },
     "radiance_host_prereqs": {
       "catalog_error": "could not read the catalog to find Radiance builds: {{error}}",
       "problem": "Radiance host prerequisite not met: {{first}} (+{{more_count}} more)",
       "unverified": "no Radiance host prerequisite failed; {{count}} could not be verified: {{items}}",
       "ok": "Radiance host prerequisites hold (cwsr_enable, launch environment paths, plugin directory permissions)"
+    },
+    "radiance_artifacts": {
+      "catalog_error": "could not read the catalog to find Radiance weight files: {{error}}",
+      "problem": "Radiance weight file problem: {{first}} (+{{more_count}} more)",
+      "unverified": "Radiance weight files could not all be verified: {{items}}",
+      "not_hashed": "{{count}} Radiance weight file(s) exist with the catalog size; their revision is unknown until radiance_artifact_hash is run (it reads the whole file)",
+      "ok": "{{count}} Radiance weight file(s) present, sized and hashed as the catalog says; none is a superseded revision"
+    },
+    "duplex_readiness": {
+      "read_error": "could not read the duplex engines to check them: {{error}}",
+      "problem": "a duplex session could not start: {{first}} (+{{more_count}} more)",
+      "unverified": "nothing found that would stop a duplex load; {{count}} item(s) could not be verified: {{items}}",
+      "ok": "{{count}} duplex engine(s) ({{names}}) could load on demand: config, build, weights and transport are in place"
+    },
+    "radiance2_launch": {
+      "problem": "Radiance 2.x launch problem: {{first}} (+{{more_count}} more)",
+      "unverified": "no Radiance 2.x launch problem found; {{count}} item(s) could not be verified: {{items}}",
+      "ok": "{{rows}} Radiance 2.x launch row(s) convert, their executables are sound and {{compared}} running slot(s) use exactly the settings file the row produces"
+    },
+    "radiance_rocm": {
+      "catalog_error": "could not read the catalog to find Radiance builds: {{error}}",
+      "problem": "ROCm toolchain drift: {{first}} (+{{more_count}} more)",
+      "unverified": "no ROCm drift found; {{count}} item(s) could not be verified: {{items}}",
+      "no_root": "no Radiance build names a ROCm root, in its launch_env (ROCM_PATH, HIP_PATH or a ROCm lib entry in LD_LIBRARY_PATH) or in its binary's RUNPATH, so there is nothing to compare the host against",
+      "ok": "the ROCm root {{roots}} exists and no other ROCm tree is on PATH or in the linker configuration"
     },
     "tailscale_peers": {
       "not_configured": "no watched tailscale peers configured (smith.tailscale.watch_peers is empty)",

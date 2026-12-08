@@ -103,10 +103,7 @@
   },
   "memory_meter": {
     "unit_comfyui": "ComfyUI",
-    "unit_embedding": "Embedding",
-    "unit_stt": "音声認識",
     "unit_tts": "音声合成",
-    "unit_aligner": "アライナー",
     "unit_forge": "forge",
     "unit_compressor": "圧縮 · {{proxy}}",
     "title_with_total": "メモリ使用量 · 統合GTT {{total}} GB",

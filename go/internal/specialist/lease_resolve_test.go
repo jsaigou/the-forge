@@ -35,6 +35,9 @@ func TestResolveLease_ProtectsANonSpeechMemberFromEviction(t *testing.T) {
 		if tg.Release == nil || tg.Renew == nil {
 			t.Fatalf("Resolve(%s) gave a target without a lease", n)
 		}
+		if o, err := e.m.d.Store.OccupantByName(ctx, n); err != nil || tg.Kind == "" || tg.Kind != o.Kind {
+			t.Fatalf("Resolve(%s) reported engine kind %q, want %q (%v)", n, tg.Kind, o.Kind, err)
+		}
 		targets = append(targets, tg)
 		e.advance(time.Second)
 	}

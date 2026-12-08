@@ -47,7 +47,7 @@ docs previously believed about a blanket-`0` rollout, it didn't happen - treat t
 as historical/aspirational, not current fact.
 
 **Do not just flip `--ctx-checkpoints` to a positive value without re-reading
-[investigations.md](investigations.md) item 9 first.** As of 2026-07-02, upstream llama.cpp has
+the vault note `~/Documents/vault/Research/hybrid-recurrent-reprocessing.md` first (it was item 9 of the old `docs/investigations.md`, removed 2026-08-23 in `4fd6dc8c`).** As of 2026-07-02, upstream llama.cpp has
 *no maintainer-approved fix* for hybrid/recurrent checkpoint restore, and there are currently
 **open, unresolved hang bugs** in that exact code path - including one reproduced on
 `Qwen3.6-35B-A3B MoE` specifically (llama.cpp#22450). Enabling checkpoints today risks trading

@@ -5,6 +5,7 @@ package authz
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -224,20 +225,20 @@ func TestBearerKeys(t *testing.T) {
 		t.Errorf("garbage: %v", err)
 	}
 
-	// Router/MCP keys carry no role.
-	mcpToken, err := f.a.MintKey(ctx, KindMCP, "agent-x", "", "", "", time.Time{})
+	// Router keys carry no role.
+	routerToken, err := f.a.MintKey(ctx, KindRouter, "agent-x", "", "", "", time.Time{})
 	if err != nil {
-		t.Fatalf("MintKey mcp: %v", err)
+		t.Fatalf("MintKey router: %v", err)
 	}
-	mcpID, err := f.a.VerifyBearer(mcpToken, KindMCP)
-	if err != nil || mcpID.Role != "" || mcpID.Name != "agent-x" {
-		t.Fatalf("mcp identity = %+v err=%v", mcpID, err)
+	routerID, err := f.a.VerifyBearer(routerToken, KindRouter)
+	if err != nil || routerID.Role != "" || routerID.Name != "agent-x" {
+		t.Fatalf("router identity = %+v err=%v", routerID, err)
 	}
-	if mcpID.Role.Allows(RoleViewer) {
+	if routerID.Role.Allows(RoleViewer) {
 		t.Error("role-less identity must not pass any RBAC check")
 	}
-	if _, err := f.a.MintKey(ctx, KindMCP, "agent-x", "", RoleAdmin, "", time.Time{}); err == nil {
-		t.Error("mcp key with role must be rejected")
+	if _, err := f.a.MintKey(ctx, KindRouter, "agent-x", "", RoleAdmin, "", time.Time{}); err == nil {
+		t.Error("router key with role must be rejected")
 	}
 	if _, err := f.a.MintKey(ctx, KindForge, "x", "", "superuser", "", time.Time{}); err == nil {
 		t.Error("invalid role must be rejected")
@@ -512,9 +513,15 @@ func TestMintDuplexScopedKeyRules(t *testing.T) {
 	ctx := context.Background()
 	year := f.now.Add(MaxDuplexKeyTTL)
 	bad := map[string]func() error{
-		"unbound":       func() error { _, e := f.a.MintScopedKey(ctx, "dx", "", RoleOperator, "", year, ScopeDuplex); return e },
-		"tailnet bound": func() error { _, e := f.a.MintScopedKey(ctx, "dx", "", RoleOperator, "100.64.0.9", year, ScopeDuplex); return e },
-		"never expires": func() error { _, e := f.a.MintScopedKey(ctx, "dx", "", RoleOperator, "127.0.0.1", time.Time{}, ScopeDuplex); return e },
+		"unbound": func() error { _, e := f.a.MintScopedKey(ctx, "dx", "", RoleOperator, "", year, ScopeDuplex); return e },
+		"tailnet bound": func() error {
+			_, e := f.a.MintScopedKey(ctx, "dx", "", RoleOperator, "100.64.0.9", year, ScopeDuplex)
+			return e
+		},
+		"never expires": func() error {
+			_, e := f.a.MintScopedKey(ctx, "dx", "", RoleOperator, "127.0.0.1", time.Time{}, ScopeDuplex)
+			return e
+		},
 		"over a year": func() error {
 			_, e := f.a.MintScopedKey(ctx, "dx", "", RoleOperator, "127.0.0.1", f.now.Add(MaxDuplexKeyTTL+time.Hour), ScopeDuplex)
 			return e
@@ -586,5 +593,149 @@ func TestMintSpeechScopedKeyRules(t *testing.T) {
 		if _, err := f.a.VerifyBearerFrom(ctx, "100.64.0.9", token, KindForge); err == nil {
 			t.Errorf("a key bound to %s was accepted from a tailnet address", ip)
 		}
+	}
+}
+
+// The MCP server was removed on 2026-12-03. An MCP key can no longer be minted; an old sk-mcp- row that is still in the store (and not revoked)
+// authenticates nowhere, whichever kind the caller asks for; and the row can still be listed and revoked.
+func TestMCPKeysAreRetired(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+
+	if _, err := f.a.MintKey(ctx, KindMCP, "agent-x", "", "", "", time.Time{}); !errors.Is(err, ErrMCPRetired) {
+		t.Fatalf("minting an mcp key must fail with ErrMCPRetired, got %v", err)
+	}
+
+	// A legacy row, exactly as the old MintKey stored it (the store's CHECK constraint still allows the kind).
+	const keyid, secret = "0123456789ab", "legacy_secret_legacy_secret_01"
+	hash, _ := f.hasher.Hash(secret)
+	if err := f.st.Keys().Create(ctx, store.APIKey{KeyID: keyid, Kind: string(KindMCP), Name: "legacy-agent", SecretHash: hash, CreatedAt: f.now}); err != nil {
+		t.Fatalf("seed legacy mcp row: %v", err)
+	}
+	token := FormatToken(KindMCP, keyid, secret)
+	for _, want := range []KeyKind{KindMCP, KindRouter, KindForge} {
+		if _, err := f.a.VerifyBearer(token, want); !errors.Is(err, ErrUnauthenticated) {
+			t.Errorf("an sk-mcp- token must not authenticate as %s, got %v", want, err)
+		}
+		if _, err := f.a.VerifyBearerFrom(ctx, "127.0.0.1", token, want); !errors.Is(err, ErrUnauthenticated) {
+			t.Errorf("VerifyBearerFrom: an sk-mcp- token must not authenticate as %s, got %v", want, err)
+		}
+	}
+
+	// The same keyid and secret under ANOTHER prefix must not open anything either: the secret hash does not depend on the prefix, and a
+	// role-less identity would reach every authenticated-only reader (security review 2026-12-03, finding 5).
+	for _, k := range []KeyKind{KindForge, KindRouter} {
+		reprefixed := FormatToken(k, keyid, secret)
+		if _, err := f.a.VerifyBearer(reprefixed, k); !errors.Is(err, ErrUnauthenticated) {
+			t.Errorf("a legacy mcp row presented as %s must be refused through VerifyBearer, got %v", k, err)
+		}
+		if _, err := f.a.VerifyBearerFrom(ctx, "127.0.0.1", reprefixed, k); !errors.Is(err, ErrUnauthenticated) {
+			t.Errorf("a legacy mcp row presented as %s must be refused through VerifyBearerFrom, got %v", k, err)
+		}
+	}
+	// A normal forge key still works (the new check is about the stored kind, nothing else).
+	good, err := f.a.MintKey(ctx, KindForge, "normal-viewer", "", RoleViewer, "", time.Time{})
+	if err != nil {
+		t.Fatalf("mint a normal forge key: %v", err)
+	}
+	if id, err := f.a.VerifyBearerFrom(ctx, "127.0.0.1", good, KindForge); err != nil || id.Role != RoleViewer {
+		t.Fatalf("a normal forge key must still verify: %+v %v", id, err)
+	}
+
+	// The row is still listed and can still be revoked (that is why the kind stays recognised).
+	keys, err := f.st.Keys().List(ctx, string(KindMCP))
+	if err != nil || len(keys) != 1 || keys[0].KeyID != keyid {
+		t.Fatalf("the legacy mcp row must still be listed: %v %+v", err, keys)
+	}
+	if err := f.a.RevokeKey(ctx, keyid); err != nil {
+		t.Fatalf("revoking a legacy mcp row: %v", err)
+	}
+}
+
+// The token prefix is the caller's claim; the stored row's kind is the truth. Every stored kind is tried under every prefix, through both verifiers:
+// only a row whose (normalised) kind equals the prefix's kind may authenticate, and a mismatch is the same ErrUnauthenticated as a wrong secret
+// (security review 2026-12-08, finding 1: a live router row re-prefixed sk-forge- used to yield a role-less forge identity, and a scoped forge row
+// re-prefixed sk-router- used to open a0).
+func TestStoredKindMustMatchTheTokenPrefix(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	const secret = "stored_kind_secret_stored_kind_01"
+	hash, _ := f.hasher.Hash(secret)
+	rows := map[string]string{ // stored kind -> keyid
+		"forge": "aaaaaaaaaaa1", "foundry": "aaaaaaaaaaa2", "router": "aaaaaaaaaaa3", "mcp": "aaaaaaaaaaa4",
+	}
+	for kind, keyid := range rows {
+		role := ""
+		if kind == "forge" || kind == "foundry" {
+			role = string(RoleOperator)
+		}
+		if err := f.st.Keys().Create(ctx, store.APIKey{KeyID: keyid, Kind: kind, Name: "row-" + kind, SecretHash: hash, Role: role, CreatedAt: f.now}); err != nil {
+			t.Fatalf("seed a %s row: %v", kind, err)
+		}
+	}
+	normal := func(k string) KeyKind {
+		if k == "foundry" {
+			return KindForge
+		}
+		return KeyKind(k)
+	}
+	// Every refusal counts as a failed attempt against the caller's address and the limiter would start answering ErrRateLimited, so each attempt
+	// comes from its own address.
+	n := 0
+	nextIP := func() string { n++; return fmt.Sprintf("10.%d.%d.%d", n/65025%250, n/255%255, n%255+1) }
+	for rowKind, keyid := range rows {
+		for _, prefix := range []string{"forge", "foundry", "router", "mcp"} {
+			token := fmt.Sprintf("sk-%s-%s-%s", prefix, keyid, secret)
+			wantKind := normal(prefix) // what each verifier is asked for: the kind the prefix names
+			ok := normal(rowKind) == wantKind && rowKind != "mcp"
+			for _, via := range []string{"VerifyBearer", "VerifyBearerFrom"} {
+				var id Identity
+				var err error
+				if via == "VerifyBearer" {
+					id, err = f.a.VerifyBearer(token, wantKind)
+				} else {
+					id, err = f.a.VerifyBearerFrom(ctx, nextIP(), token, wantKind)
+				}
+				if ok && err != nil {
+					t.Errorf("%s: a %s row under the sk-%s- prefix must verify, got %v", via, rowKind, prefix, err)
+				}
+				if !ok && !errors.Is(err, ErrUnauthenticated) {
+					t.Errorf("%s: a %s row under the sk-%s- prefix must be refused with ErrUnauthenticated, got %v (identity %+v)", via, rowKind, prefix, err, id)
+				}
+				if ok && wantKind == KindForge && id.Role != RoleOperator {
+					t.Errorf("%s: a %s row must keep its role, got %q", via, rowKind, id.Role)
+				}
+			}
+			// Asking for a different kind than the prefix names is refused whatever the row is (the existing Contract 2 rule).
+			other := KindRouter
+			if wantKind == KindRouter {
+				other = KindForge
+			}
+			if _, err := f.a.VerifyBearer(token, other); !errors.Is(err, ErrUnauthenticated) {
+				t.Errorf("a token asked for %s while it names %s must be refused, got %v", other, prefix, err)
+			}
+		}
+	}
+	// A minted router key still opens a0's path, and a minted forge key still opens the dashboard path.
+	rt, err := f.a.MintKey(ctx, KindRouter, "consumer", "", "", "", time.Time{})
+	if err != nil {
+		t.Fatalf("mint a router key: %v", err)
+	}
+	if id, err := f.a.VerifyBearerFrom(ctx, "127.0.0.1", rt, KindRouter); err != nil || id.Kind != KindRouter || id.Role != "" {
+		t.Fatalf("a normal router key must verify as a router identity: %+v %v", id, err)
+	}
+	ft, err := f.a.MintKey(ctx, KindForge, "viewer-x", "", RoleViewer, "", time.Time{})
+	if err != nil {
+		t.Fatalf("mint a forge key: %v", err)
+	}
+	if id, err := f.a.VerifyBearerFrom(ctx, "127.0.0.1", ft, KindForge); err != nil || id.Role != RoleViewer {
+		t.Fatalf("a normal forge key must still verify with its role: %+v %v", id, err)
+	}
+	// ...and neither opens the other's door.
+	if _, err := f.a.VerifyBearerFrom(ctx, "127.0.0.1", rt, KindForge); !errors.Is(err, ErrUnauthenticated) {
+		t.Errorf("a router token must not open the dashboard, got %v", err)
+	}
+	if _, err := f.a.VerifyBearerFrom(ctx, "127.0.0.1", ft, KindRouter); !errors.Is(err, ErrUnauthenticated) {
+		t.Errorf("a forge token must not open a0, got %v", err)
 	}
 }

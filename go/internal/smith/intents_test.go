@@ -180,8 +180,8 @@ func TestCoverageMatrix_KnownGapsAnswerHonestly(t *testing.T) {
 	}
 }
 
-// TestSeedRegressions verifies the 19 operator seed questions map to the
-// expected family (Appendix A's seed exemplars → Sprint R's seed map).
+// TestSeedRegressions verifies the operator seed questions map to the
+// expected family (Appendix A's seed exemplars → Sprint R's seed map; seed 11 asked about the retired compressor).
 func TestSeedRegressions(t *testing.T) {
 	fixture := loadCatalogFixture(t)
 	s := fixtureSmith(t)
@@ -244,8 +244,6 @@ func TestClassifyContext_UnitScopedAlertRoutesToCrashedUnit(t *testing.T) {
 	}{
 		{"comfyui crash", "UNIT_CRASH", "forge-comfyui", "comfyui"},
 		{"a2 oom", "UNIT_OOM", "forge-a2", "a2"},
-		{"embedding restart", "UNIT_RESTARTED", "forge-embedding", "embedding"},
-		{"compressor proxy crash", "UNIT_CRASH", "headroom@deepseek", "compressor"},
 		{"forge-daemon itself", "UNIT_CRASH", "forge-daemon", "forge"},
 		{"unknown unit falls back to generic code mapping", "UNIT_CRASH", "some-unknown-unit", "forge"},
 		{"no unit falls back to generic code mapping", "UNIT_CRASH", "", "forge"},
@@ -359,7 +357,6 @@ func TestClassify_HealthEntities(t *testing.T) {
 	}{
 		{"is comfyui healthy?", "comfyui"},
 		{"is comfyui up?", "comfyui"},
-		{"is compressor responding?", "compressor"},
 		{"is a0 up?", "a0"},
 		{"is a1 up?", "a1"},
 		{"is a3 up?", "a3"},

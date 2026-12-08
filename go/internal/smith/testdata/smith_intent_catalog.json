@@ -41,18 +41,6 @@
     },
     {
       "family": "health",
-      "entity": "compressor",
-      "phrasings": [
-        "is compressor responding?",
-        "is compressor healthy?",
-        "are the compressor proxies up?"
-      ],
-      "source": "check:headroom_health (live runSelected - per-proxy active + port dial; KBRefs pitfalls:compressor-black-hole)",
-      "answerable": true,
-      "notes": "Live: all compressor proxies healthy at drill time. headroom_health has fired ok only. The black-hole failure mode (reboot leaves proxies dead while a0 reports healthy) is the canonical pitfall this check reproduces."
-    },
-    {
-      "family": "health",
       "entity": "a0",
       "phrasings": [
         "is a0 working correctly?",
@@ -114,7 +102,7 @@
         "is embedding up?",
         "is the embedding service healthy?"
       ],
-      "source": "check:always_on_ports (live runSelected, cfg.Ports['embedding']=8083) + servicePortUnit map",
+      "source": "check:always_on_ports (live runSelected, cfg.Ports['embedding']=8083)",
       "answerable": true,
       "notes": ""
     },
@@ -126,7 +114,7 @@
         "is speech-to-text working?",
         "is transcription up?"
       ],
-      "source": "check:always_on_ports (cfg.Ports['stt']=8084) + servicePortUnit['stt']='forge-stt'",
+      "source": "check:always_on_ports (cfg.Ports['stt']=8084)",
       "answerable": true,
       "notes": ""
     },
@@ -137,20 +125,9 @@
         "is tts up?",
         "is text-to-speech working?"
       ],
-      "source": "check:always_on_ports (cfg.Ports + cfg.Server.TTSUnit) + servicePortUnit",
+      "source": "check:always_on_ports (cfg.Ports + cfg.Server.TTSUnit)",
       "answerable": true,
-      "notes": "tts unit name comes from cfg.Server.TTSUnit (not a static servicePortUnit key) - verify the always_on_ports cfg.Ports entry exists."
-    },
-    {
-      "family": "health",
-      "entity": "aligner",
-      "phrasings": [
-        "is the aligner up?",
-        "is aligner healthy?"
-      ],
-      "source": "check:always_on_ports (cfg.Ports['aligner']) + servicePortUnit['aligner']='forge-aligner'",
-      "answerable": true,
-      "notes": ""
+      "notes": "tts unit name comes from cfg.Server.TTSUnit - verify the always_on_ports cfg.Ports entry exists."
     },
     {
       "family": "health",
@@ -684,17 +661,6 @@
     },
     {
       "family": "history",
-      "entity": "compressor_reachability",
-      "phrasings": [
-        "how long has compressor reachability been happening?",
-        "how often does compressor_reachability fire?"
-      ],
-      "source": "smith_findings (WHERE check_id='compressor_reachability' - MIN(created_at) + COUNT + SUM(repeat_count))",
-      "answerable": true,
-      "notes": "Live: 5 ok rows. The black-hole failure mode is the canonical history question here."
-    },
-    {
-      "family": "history",
       "entity": "brain_resolvable",
       "phrasings": [
         "how long has brain resolvable been happening?",
@@ -815,18 +781,6 @@
       "source": "KB corpus pitfalls-silent-context-reduction.md (KB-search)",
       "answerable": true,
       "notes": "Maps to the n_ctx_actual check + pitfalls:silent-context-reduction KBRef. Symptom phrasing is a direct pattern seed from the pitfall."
-    },
-    {
-      "family": "kb",
-      "entity": "compressor-black-hole",
-      "phrasings": [
-        "why is remote routing failing?",
-        "why does a0 return 502 when the slot is healthy?",
-        "is compressor a black hole after a reboot?"
-      ],
-      "source": "KB corpus pitfalls-compressor-black-hole.md (KB-search)",
-      "answerable": true,
-      "notes": "Maps to headroom_health check + pitfalls:compressor-black-hole KBRef."
     },
     {
       "family": "kb",
@@ -979,18 +933,6 @@
     },
     {
       "family": "kb",
-      "entity": "compressor-topology",
-      "phrasings": [
-        "what's the target compressor proxy topology?",
-        "why is local compressor fronting dead code?",
-        "is x-compress-base-url vulnerable to ssrf?"
-      ],
-      "source": "KB corpus compressor-topology-*.md (4 entries: target-topology, compressor-problem, compressor-key-seams, compressor-ssrf-hardening)",
-      "answerable": true,
-      "notes": ""
-    },
-    {
-      "family": "kb",
       "entity": "rocm-build-diagnosis",
       "phrasings": [
         "why does ldd pass but the binary fails under systemd?",
@@ -1037,40 +979,6 @@
     },
     {
       "family": "action",
-      "entity": "restart_forge-stt",
-      "phrasings": [
-        "restart stt",
-        "restart forge-stt",
-        "restart speech-to-text"
-      ],
-      "source": "execute.go restartAllowed allowlist (forge-stt) -> restart_forge_unit proposal",
-      "answerable": true,
-      "notes": "servicePortUnit['stt']='forge-stt'. proposeRestartDownService already drafts this from always_on_ports findings."
-    },
-    {
-      "family": "action",
-      "entity": "restart_forge-embedding",
-      "phrasings": [
-        "restart embedding",
-        "restart forge-embedding"
-      ],
-      "source": "restartAllowed allowlist (forge-embedding) -> restart_forge_unit proposal",
-      "answerable": true,
-      "notes": "servicePortUnit['embedding']='forge-embedding'."
-    },
-    {
-      "family": "action",
-      "entity": "restart_forge-aligner",
-      "phrasings": [
-        "restart the aligner",
-        "restart forge-aligner"
-      ],
-      "source": "restartAllowed allowlist (forge-aligner) -> restart_forge_unit proposal",
-      "answerable": true,
-      "notes": "servicePortUnit['aligner']='forge-aligner'."
-    },
-    {
-      "family": "action",
       "entity": "restart_comfyui",
       "phrasings": [
         "restart comfyui",
@@ -1090,19 +998,7 @@
       ],
       "source": "restartAllowed allowlist (cfg.Server.TTSUnit) -> restart_forge_unit proposal",
       "answerable": true,
-      "notes": "Unit name from cfg.Server.TTSUnit (not a static servicePortUnit key)."
-    },
-    {
-      "family": "action",
-      "entity": "restart_compressor",
-      "phrasings": [
-        "restart compressor",
-        "restart the compressor proxy",
-        "restart headroom@local"
-      ],
-      "source": "restartAllowed allowlist (compressorUnitPattern: ^compressor[@-][a-z0-9_-]+$) -> restart_forge_unit proposal",
-      "answerable": true,
-      "notes": "proposeRestartCompressorProxy already drafts this from headroom_health findings. Live: 1 done_unverified + 1 rejected + 1 superseded restart of 'compressor proxy local' in action history."
+      "notes": "Unit name from cfg.Server.TTSUnit."
     },
     {
       "family": "action",
@@ -1256,11 +1152,6 @@
       "seed": 10,
       "question": "What's in the backlog?",
       "entry": "listing.backlog"
-    },
-    {
-      "seed": 11,
-      "question": "Is compressor responding?",
-      "entry": "health.compressor"
     },
     {
       "seed": 12,

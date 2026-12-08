@@ -11,12 +11,10 @@ A unified-memory APU host (e.g. AMD Strix Halo) has no discrete GPU or PCIe bus 
 share the same DRAM pool. Model weights live in **GTT** (GPU-addressable system RAM), not a
 separate VRAM pool.
 
-- **Unified Memory flag:** `GGML_CUDA_ENABLE_UNIFIED_MEMORY=ON` must be in **every** per-slot
-  sysconfig env file, not just whichever slot a large config usually lands on - the scheduler
-  places any config on whichever slot is free, never pinned to one physical slot. Without it,
-  ROCm is capped at ~63 GB. This is easy to lose silently: a rewritten sysconfig file or a fresh
-  per-slot env file that doesn't preserve hand-set variables will drop it, and the ceiling won't
-  be reached again until `n_ctx` or memory use looks wrong for a large ROCm-backed config.
+- **Do not set `GGML_CUDA_ENABLE_UNIFIED_MEMORY` by habit.** Older advice (including earlier
+  versions of this page) said ROCm needed it to go above about 63 GB. On current builds, on this
+  kind of shared-memory chip, it was not needed, and together with MTP speculative decoding it
+  caused GPU memory faults. Set it only if you have verified that your build needs it.
 - **All layers to GPU:** Always pass `--gpu-layers 99` (or equivalent). CPU-resident layers run
   at roughly half memory bandwidth. This is the single biggest performance lever.
 - **GART vs GTT:** GART is a fixed BIOS aperture - keep it small (e.g. 512 MB). GTT is the
@@ -35,7 +33,7 @@ separate VRAM pool.
   flash-attention kernels are the exception and *require* rocWMMA to run at all on this hardware,
   because their kernel has no device code for the standard path - check a given fork's own build
   docs rather than assuming either default.
-- **GTT counter blind spot with Unified Memory:** `GGML_CUDA_ENABLE_UNIFIED_MEMORY=ON` backs
+- **GTT counter blind spot with HMM-backed allocations:** if the flag above is set, it backs
   allocations with HMM-mapped host RAM, not classic GTT BOs, so a raw GTT-usage reading (e.g.
   `rocm-smi --showmeminfo gtt`) does not see them - it can report near-baseline usage while real
   process RSS is tens of GB. Vulkan and non-unified-memory ROCm configs still report correctly

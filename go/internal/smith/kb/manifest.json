@@ -245,47 +245,6 @@
       "anchor": "1. Qwen3.6-35B-A3B \u2014 MTP Results"
     },
     {
-      "slug": "compressor-problem",
-      "doc": "compressor-topology",
-      "source": "docs/v5-headroom-topology.md",
-      "category": "compressor",
-      "mode": "heading",
-      "anchor": "1. Problem"
-    },
-    {
-      "slug": "compressor-target-topology",
-      "doc": "compressor-topology",
-      "source": "docs/v5-headroom-topology.md",
-      "category": "compressor",
-      "mode": "heading",
-      "anchor": "4. Target topology: \"one proxy per scope\""
-    },
-    {
-      "slug": "compressor-ssrf-hardening",
-      "doc": "compressor-topology",
-      "source": "docs/v5-headroom-topology.md",
-      "category": "network",
-      "mode": "heading",
-      "anchor": "5b. Header-injection / SSRF hardening on `x-compress-base-url`"
-    },
-    {
-      "slug": "compressor-key-seams",
-      "doc": "compressor-topology",
-      "source": "docs/v5-headroom-topology.md",
-      "category": "compressor",
-      "mode": "heading",
-      "anchor": "6. Key seams (files touched)"
-    },
-    {
-      "slug": "compressor-black-hole",
-      "doc": "pitfalls",
-      "source": "docs/v5-headroom-topology.md",
-      "category": "compressor",
-      "mode": "paragraph",
-      "anchor": "instead of silently blackholing every",
-      "title": "A host reboot can leave every Compressor proxy dead while a0 reports healthy"
-    },
-    {
       "slug": "tailscale-mesh",
       "doc": "infrastructure",
       "source": "docs/infrastructure.md",

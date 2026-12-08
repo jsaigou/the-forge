@@ -18,59 +18,6 @@ import (
 
 // ── individual proposers, driven through real checks via RunChecks ─────────
 
-func TestProposeRestartDownService(t *testing.T) {
-	db := openDB(t)
-	cfg := &config.Config{Ports: map[string]int{"stt": 8084, "embedding": 8083}}
-	snap := snapWith(collector.Metrics{})
-	snap.Ports = map[int]bool{8084: false, 8083: true}
-	s := New(Deps{
-		Store: db, Source: collector.NewStatic(snap),
-		Cfg: func() *config.Config { return cfg },
-	})
-
-	if _, err := s.RunChecks(context.Background(), ScopeQuick, nil, SweepManual); err != nil {
-		t.Fatalf("RunChecks: %v", err)
-	}
-	actions, err := s.ListActions(context.Background(), StatusPending, nil, 0)
-	if err != nil {
-		t.Fatalf("ListActions: %v", err)
-	}
-	var found bool
-	for _, a := range actions {
-		if a.Kind == KindRestartForgeUnit && a.DedupeKey == KindRestartForgeUnit+":forge-stt" {
-			found = true
-			if a.CreatedBy != "smith" || a.Risk != RiskLow {
-				t.Errorf("proposal = %+v, want created_by=smith risk=low", a)
-			}
-		}
-	}
-	if !found {
-		t.Errorf("no restart_forge_unit proposal for forge-stt among %+v", actions)
-	}
-}
-
-func TestProposeRestartCompressorProxy(t *testing.T) {
-	db := openDB(t)
-	if err := db.Routing().SaveProxy(context.Background(), store.ProxyRow{
-		Service: "local", Port: 8788, TargetURL: "http://127.0.0.1:8080", Unit: "headroom@local",
-	}); err != nil {
-		t.Fatalf("SaveProxy: %v", err)
-	}
-	snap := snapWith(collector.Metrics{}) // headroom@local absent from Units -> inactive -> down
-	s := New(Deps{Store: db, Source: collector.NewStatic(snap), Cfg: func() *config.Config { return &config.Config{} }})
-
-	if _, err := s.RunChecks(context.Background(), "", []string{"compressor_reachability"}, SweepManual); err != nil {
-		t.Fatalf("RunChecks: %v", err)
-	}
-	actions, err := s.ListActions(context.Background(), StatusPending, nil, 0)
-	if err != nil {
-		t.Fatalf("ListActions: %v", err)
-	}
-	if len(actions) != 1 || actions[0].Kind != KindRestartForgeUnit || actions[0].DedupeKey != KindRestartForgeUnit+":headroom@local" {
-		t.Errorf("actions = %+v, want one restart_forge_unit for headroom@local", actions)
-	}
-}
-
 func TestProposeReconcileOrphanSlot(t *testing.T) {
 	db := openDB(t)
 	snap := snapWith(collector.Metrics{})
@@ -207,6 +154,7 @@ func TestProposeFreeMemoryRunbook(t *testing.T) {
 // ── dedupe / supersede / cap ─────────────────────────────────────────────
 
 func TestProposeDedupeReusesPendingRow(t *testing.T) {
+	restartOnDownPort(t)
 	db := openDB(t)
 	cfg := &config.Config{Ports: map[string]int{"stt": 8084}}
 	snap := snapWith(collector.Metrics{})
@@ -291,24 +239,38 @@ func TestProposeSupersedeOnChangedDetail(t *testing.T) {
 }
 
 func TestProposeCapAt20(t *testing.T) {
+	// One down port, answered by a test proposer with more distinct drafts than the cap allows.
+	previous, had := proposers["always_on_ports"]
+	proposers["always_on_ports"] = func(_ *CheckEnv, f Finding, _ BrainResolution) []ActionDraft {
+		if f.Severity != SeverityWarn {
+			return nil
+		}
+		var drafts []ActionDraft
+		for i := 0; i < maxAutoOpenProposals+5; i++ {
+			unit := fmt.Sprintf("forge-test%d", i)
+			drafts = append(drafts, ActionDraft{Kind: KindRestartForgeUnit, Title: "Restart " + unit, Risk: RiskLow,
+				Detail: mustJSON(t, restartUnitDetail{Unit: unit}), DedupeKey: KindRestartForgeUnit + ":" + unit})
+		}
+		return drafts
+	}
+	t.Cleanup(func() {
+		if had {
+			proposers["always_on_ports"] = previous
+		} else {
+			delete(proposers, "always_on_ports")
+		}
+	})
 	db := openDB(t)
 	ctx := context.Background()
-	for i := 0; i < 25; i++ {
-		unit := fmt.Sprintf("headroom@proxy%d", i)
-		if err := db.Routing().SaveProxy(ctx, store.ProxyRow{
-			Service: fmt.Sprintf("proxy%d", i), Port: 9000 + i,
-			TargetURL: "http://127.0.0.1:1", Unit: unit,
-		}); err != nil {
-			t.Fatalf("SaveProxy(%d): %v", i, err)
-		}
-	}
-	snap := snapWith(collector.Metrics{}) // every headroom@proxyN unit absent -> down
+	cfg := &config.Config{Ports: map[string]int{"stt": 8084}}
+	snap := snapWith(collector.Metrics{})
+	snap.Ports = map[int]bool{8084: false}
 	s := New(Deps{
 		Store: db, Source: collector.NewStatic(snap), Logf: func(string, ...any) {},
-		Cfg: func() *config.Config { return &config.Config{} },
+		Cfg: func() *config.Config { return cfg },
 	})
 
-	if _, err := s.RunChecks(ctx, "", []string{"compressor_reachability"}, SweepManual); err != nil {
+	if _, err := s.RunChecks(ctx, "", []string{"always_on_ports"}, SweepManual); err != nil {
 		t.Fatalf("RunChecks: %v", err)
 	}
 	n, err := s.PendingActionCount(ctx)
@@ -323,6 +285,7 @@ func TestProposeCapAt20(t *testing.T) {
 // ── ProposalIDs stamped on the returned Finding ─────────────────────────────
 
 func TestProposeStampsFindingProposalIDs(t *testing.T) {
+	restartOnDownPort(t)
 	db := openDB(t)
 	cfg := &config.Config{Ports: map[string]int{"stt": 8084}}
 	snap := snapWith(collector.Metrics{})

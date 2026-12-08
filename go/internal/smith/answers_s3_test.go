@@ -65,16 +65,16 @@ func TestS3_RestartForgeUnitDraft(t *testing.T) {
 		t.Fatalf("CreateConversation: %v", err)
 	}
 	convIDCopy := convID
-	intent := Intent{Family: FamilyAction, Entity: "restart_forge-stt", ConversationID: &convIDCopy}
+	intent := Intent{Family: FamilyAction, Entity: "restart_comfyui", ConversationID: &convIDCopy}
 	fa, ok := s.Answer(ctx, intent)
 	if !ok {
-		t.Fatal("Answer returned !ok for restart_forge-stt")
+		t.Fatal("Answer returned !ok for restart_comfyui")
 	}
 	if fa.ActionID == nil {
 		t.Fatal("answer should carry an ActionID")
 	}
-	if !strings.Contains(fa.Text, "drafted a proposal to restart forge-stt") {
-		t.Errorf("answer = %q, want 'drafted a proposal to restart forge-stt'", fa.Text)
+	if !strings.Contains(fa.Text, "drafted a proposal to restart forge-comfyui") {
+		t.Errorf("answer = %q, want 'drafted a proposal to restart forge-comfyui'", fa.Text)
 	}
 	a, err := s.GetAction(ctx, *fa.ActionID)
 	if err != nil {
@@ -310,7 +310,7 @@ func TestS3_ChatActionKindMessage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateConversation: %v", err)
 	}
-	msgID, err := s.Chat(ctx, convID, "restart forge-stt", ChatOptions{})
+	msgID, err := s.Chat(ctx, convID, "restart comfyui", ChatOptions{})
 	if err != nil {
 		t.Fatalf("Chat: %v", err)
 	}
@@ -391,8 +391,8 @@ func TestS3_ResolutionLoop(t *testing.T) {
 
 	// 3. Create an action attached to the investigation + conversation.
 	a, err := s.CreateAction(ctx, ActionDraft{
-		Kind: KindRestartForgeUnit, Title: "Restart forge-stt",
-		Risk: RiskLow, Detail: []byte(`{"unit":"forge-stt"}`),
+		Kind: KindRestartForgeUnit, Title: "Restart forge-comfyui",
+		Risk: RiskLow, Detail: []byte(`{"unit":"forge-comfyui"}`),
 		InvestigationID: &invID, ConversationID: &convID, CreatedBy: "smith",
 	})
 	if err != nil {
@@ -459,8 +459,8 @@ func TestS3_ResolutionLoopChecksStillFailing(t *testing.T) {
 		t.Fatalf("persistFindings: %v", err)
 	}
 	a, err := s.CreateAction(ctx, ActionDraft{
-		Kind: KindRestartForgeUnit, Title: "Restart forge-stt",
-		Risk: RiskLow, Detail: []byte(`{"unit":"forge-stt"}`),
+		Kind: KindRestartForgeUnit, Title: "Restart forge-comfyui",
+		Risk: RiskLow, Detail: []byte(`{"unit":"forge-comfyui"}`),
 		InvestigationID: &invID, ConversationID: &convID, CreatedBy: "smith",
 	})
 	if err != nil {

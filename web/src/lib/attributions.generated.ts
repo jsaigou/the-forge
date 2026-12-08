@@ -498,13 +498,13 @@ export const RUNTIME_STACK: RuntimeComponent[] = [
   },
   {
     "name": "Qwen3-Embedding",
-    "role": "Always-on CPU embedding service (forge-embedding.service, port 8083) — Qwen3-Embedding-0.6B",
+    "role": "Embedding engine — Qwen3-Embedding-0.6B",
     "license": "Apache-2.0",
     "projectUrl": "https://huggingface.co/Qwen/Qwen3-Embedding-0.6B"
   },
   {
     "name": "parakeet.cpp (Nemotron ASR)",
-    "role": "Always-on CPU speech-to-text (forge-stt.service, port 8084) — parakeet.cpp server running nemotron-3.5-asr-streaming-0.6b",
+    "role": "Speech-to-text — parakeet.cpp server running nemotron-3.5-asr-streaming-0.6b",
     "license": "MIT (server); OpenMDW-1.1 (model)",
     "projectUrl": "https://github.com/mudler/parakeet.cpp"
   },

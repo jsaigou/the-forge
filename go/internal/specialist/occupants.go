@@ -100,6 +100,8 @@ type Occupants struct {
 	// HomeSlots lists the configured specialist slots; nil skips the home-slot existence check.
 	HomeSlots  func() map[string]bool
 	ModelRoots func() []string
+	// VetProgram is the catalog's build guard, asked about an engine that names its program by path. Nil = not asked.
+	VetProgram ProgramVet
 	// UnloadWait is how long an unload waits for the stop before answering "still stopping" (default 10 s). It stays well under the UI's 30 s
 	// timeout: stopping a member mid-generation can take ~75 s. UnloadBudget bounds the background stop itself (default 3 min).
 	UnloadWait   time.Duration
@@ -127,6 +129,8 @@ func (m *Occupants) check(ctx context.Context, o store.Occupant, self string) er
 		fields["name"] = "required"
 	}
 	if err := Validate(o, m.roots()); err != nil {
+		fields["params"] = err.Error()
+	} else if err := vetProgram(ctx, m.VetProgram, o); err != nil {
 		fields["params"] = err.Error()
 	} else if o.Kind == KindCatalogConfig {
 		// A catalog config must exist, be a model config, and be something the pool can run (the same checks the launcher repeats).

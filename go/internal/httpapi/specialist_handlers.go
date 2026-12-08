@@ -93,6 +93,7 @@ func (s *Server) occupants() *specialist.Occupants {
 	m := &specialist.Occupants{
 		Read: s.deps.SpecialistStore, Write: s.deps.SpecialistWriter, Catalog: s.deps.SpecialistCatalog,
 		ModelRoots: s.specialistModelRoots, UnloadWait: specialistUnloadWait, UnloadBudget: specialistUnloadBudget,
+		VetProgram: s.vetPoolProgram,
 	}
 	if s.deps.Specialists != nil {
 		m.Pool = s.deps.Specialists
@@ -107,6 +108,15 @@ func (s *Server) occupants() *specialist.Occupants {
 		}
 	}
 	return m
+}
+
+// vetPoolProgram is the build guard for a pool engine that names its program by path. A guard whose settings cannot be read refuses.
+func (s *Server) vetPoolProgram(ctx context.Context, path string) string {
+	reason, err := s.checkBuildBinary(ctx, path)
+	if err != nil {
+		return "catalog.build_roots could not be read: " + err.Error()
+	}
+	return reason
 }
 
 // writeOccupantError maps the rules module's errors onto the API's stable codes.

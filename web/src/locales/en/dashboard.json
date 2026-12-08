@@ -103,10 +103,7 @@
   },
   "memory_meter": {
     "unit_comfyui": "ComfyUI",
-    "unit_embedding": "Embedding",
-    "unit_stt": "Speech-to-text",
     "unit_tts": "TTS",
-    "unit_aligner": "Aligner",
     "unit_forge": "forge",
     "unit_compressor": "Compressor · {{proxy}}",
     "title_with_total": "Memory usage · {{total}} GB unified GTT",

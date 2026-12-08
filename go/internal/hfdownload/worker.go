@@ -150,14 +150,18 @@ func (s *Service) ApproveJob(ctx context.Context, jobID int64) error {
 
 // Start launches (or resumes) jobID's worker if one isn't already running.
 // Safe to call on a queued or paused job; a no-op (not an error) if the
-// job is already running, so a client can call it optimistically.
+// job is already running, so a client can call it optimistically. Also a
+// no-op after Close.
 func (s *Service) Start(jobID int64) {
-	if s.isRunning(jobID) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, running := s.active[jobID]; running || s.closed {
 		return
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	s.setActive(jobID, cancel)
-	goSafe(s.d.logf, fmt.Sprintf("hfdownload-job-%d", jobID), func() {
+	ctx, cancel := context.WithCancel(s.base)
+	s.active[jobID] = cancel
+	s.goSafe(fmt.Sprintf("hfdownload-job-%d", jobID), func() {
+		defer cancel() // releases the context from s.base when the worker ends on its own
 		s.runWorker(ctx, jobID)
 	})
 }
@@ -259,14 +263,13 @@ func (s *Service) runWorker(ctx context.Context, jobID int64) {
 	// Phase 4 asset enrichment starts NOW, concurrently with the download
 	// that follows — its whole point. Buffered 1 so the goroutine never
 	// blocks even if nobody reads the channel (a failed/cancelled job).
-	// Its own context is independently bounded (never context.Background()
-	// with no deadline) — registerAndFinish only waits up to
-	// enrichWaitTimeout, but an unbounded context here would still leak
-	// the goroutine (and its open HTTP connection) forever if HF simply
-	// never answers.
+	// Its own context is independent of the job's (only Close cancels it) and
+	// always bounded — registerAndFinish only waits up to enrichWaitTimeout,
+	// but an unbounded context here would still leak the goroutine (and its
+	// open HTTP connection) forever if HF simply never answers.
 	enrichCh := make(chan Enrichment, 1)
-	goSafe(s.d.logf, fmt.Sprintf("hfdownload-enrich-%d", jobID), func() {
-		ectx, cancel := context.WithTimeout(context.Background(), enrichWaitTimeout)
+	s.goSafe(fmt.Sprintf("hfdownload-enrich-%d", jobID), func() {
+		ectx, cancel := context.WithTimeout(s.base, enrichWaitTimeout)
 		defer cancel()
 		enrichCh <- s.enrich(ectx, job.Repo)
 	})
@@ -440,6 +443,25 @@ func (s *Service) hfHTTPClient() *http.Client {
 	return &http.Client{}
 }
 
+// remoteLength is the full length of rawURL from a HEAD request (redirects
+// followed), or -1 when the server does not say.
+func remoteLength(ctx context.Context, client *http.Client, rawURL string) int64 {
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, rawURL, nil)
+	if err != nil {
+		return -1
+	}
+	req.Header.Set("X-Forge-Requested-By", "forge-hfdownload")
+	resp, err := client.Do(req)
+	if err != nil {
+		return -1
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return -1
+	}
+	return resp.ContentLength
+}
+
 // downloadFileAttempt performs one HTTP GET with Range resume, calling
 // onProgress with the cumulative bytes written to part (including any
 // resumed prefix) at most once per progressThrottle. Semantics ported
@@ -471,6 +493,22 @@ func downloadFileAttempt(ctx context.Context, client *http.Client, rawURL, part 
 		return 0, err
 	}
 	defer resp.Body.Close()
+
+	// A .part that already holds the whole file (the transfer finished, then a
+	// later step failed) gets 416 for "bytes=<size>-". When the file's full
+	// length equals what is on disk, the file is complete; anything else is a
+	// real failure. The length comes from "Content-Range: bytes */<total>", or,
+	// when the server leaves that out (Hugging Face's CDN does), from a HEAD.
+	if resp.StatusCode == http.StatusRequestedRangeNotSatisfiable && resumeFrom > 0 {
+		var total int64
+		if _, err := fmt.Sscanf(resp.Header.Get("Content-Range"), "bytes */%d", &total); err != nil {
+			total = remoteLength(actx, client, rawURL)
+		}
+		if total == resumeFrom {
+			onProgress(resumeFrom)
+			return resumeFrom, nil
+		}
+	}
 
 	flags := os.O_WRONLY | os.O_CREATE
 	switch {

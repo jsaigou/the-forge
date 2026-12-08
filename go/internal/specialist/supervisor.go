@@ -125,6 +125,7 @@ func (m *Manager) Tick(ctx context.Context) {
 			m.logf("always-on %s: %v", o.Name, err)
 		}
 	}
+	m.autoUnloadIdle(ctx)
 }
 
 // dueForStart reports whether the supervisor should try to start o now.

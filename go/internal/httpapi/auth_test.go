@@ -305,6 +305,37 @@ func TestKeysListAndMint(t *testing.T) {
 	}
 }
 
+// The MCP server was removed on 2026-12-03: the dashboard API must refuse to create an mcp key (a validation error, not a stored key and not a
+// 500), while listing kind=mcp still answers so the old keys can be seen and revoked.
+func TestKeyCreateRefusesRetiredMCPKind(t *testing.T) {
+	s, auth, _ := newAuthTestServer(t)
+	cookie := loginAndCookie(t, s, auth, "testuser", "hunter2hunter2")
+	cookie = performStepUp(t, s, cookie, "password", "hunter2hunter2", "")
+	csrf := getCSRFToken(t, s, cookie)
+
+	req := authedReqWithCookie("POST", "/api/v1/keys", bytes.NewBufferString(`{"kind":"mcp","name":"agent-x"}`), cookie, csrf)
+	rec := httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("creating an mcp key = %d, want 422; body=%s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "forge, router") || strings.Contains(rec.Body.String(), "sk-") {
+		t.Errorf("the refusal must list only the supported kinds and carry no token: %s", rec.Body.String())
+	}
+
+	req = authedReqWithCookie("GET", "/api/v1/keys?kind=mcp", nil, cookie, csrf)
+	rec = httptest.NewRecorder()
+	s.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("listing kind=mcp = %d, want 200 (retired keys stay listable); body=%s", rec.Code, rec.Body.String())
+	}
+	var listResp apiKeysResponse
+	json.NewDecoder(rec.Body).Decode(&listResp)
+	if len(listResp.Keys) != 0 {
+		t.Errorf("no mcp key may have been created, got %d", len(listResp.Keys))
+	}
+}
+
 func TestKeyRevoke(t *testing.T) {
 	s, auth, _ := newAuthTestServer(t)
 	cookie := loginAndCookie(t, s, auth, "testuser", "hunter2hunter2")
