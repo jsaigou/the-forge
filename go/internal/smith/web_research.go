@@ -122,8 +122,68 @@ func (s *Smith) researchForTurn(ctx context.Context, msgID int64, userText strin
 	}
 	wg.Wait()
 
-	for _, doc := range fetched {
+	webResearchModel := s.WebReaderModel(ctx)
+	type readerOut struct {
+		extract *WebExtract
+		err     error
+	}
+	readerResults := make([]readerOut, n)
+	if webResearchModel != "" {
+		var rwg sync.WaitGroup
+		for i := 0; i < n; i++ {
+			if fetched[i] == nil {
+				continue
+			}
+			rwg.Add(1)
+			go func(i int) {
+				defer rwg.Done()
+				ex, rerr := s.readWebPage(rctx, fetched[i], userText)
+				readerResults[i] = readerOut{extract: ex, err: rerr}
+			}(i)
+		}
+		rwg.Wait()
+	}
+	readerFailed := 0
+	for i, doc := range fetched {
 		if doc == nil {
+			continue
+		}
+		// The same no-tools reader extracts a compact answer instead of
+		// handing the raw page to the main brain's context. When no model is
+		// configured (deterministic-only web:true path), keep the legacy raw
+		// source rendering; there is no LLM context to poison in that path.
+		if webResearchModel != "" {
+			rr := readerResults[i]
+			if rr.err != nil || rr.extract == nil {
+				readerFailed++
+				if rr.err != nil {
+					s.logf("web research: reader %q: %v", doc.URL, rr.err)
+				}
+				// Preserve the citation (never lose what we read) without
+				// placing the raw page into the model's context.
+				sources = append(sources, MessageSource{
+					Provider:  doc.Provider,
+					URL:       doc.URL,
+					Title:     doc.Title,
+					Snippet:   truncateForContext(scrubSecretPatterns(doc.Text), webSourceSnippetChars),
+					FetchedAt: doc.FetchedAt.Unix(),
+					Cached:    doc.Cached,
+				})
+				continue
+			}
+			extract := rr.extract
+			readDoc := *doc
+			readDoc.Text = formatWebExtract(extract)
+			doc = &readDoc
+			docs = append(docs, doc)
+			sources = append(sources, MessageSource{
+				Provider:  doc.Provider,
+				URL:       doc.URL,
+				Title:     doc.Title,
+				Snippet:   truncateForContext(scrubSecretPatterns(extract.Answer), webSourceSnippetChars),
+				FetchedAt: doc.FetchedAt.Unix(),
+				Cached:    doc.Cached,
+			})
 			continue
 		}
 		docs = append(docs, doc)
@@ -131,7 +191,7 @@ func (s *Smith) researchForTurn(ctx context.Context, msgID int64, userText strin
 			Provider:  doc.Provider,
 			URL:       doc.URL,
 			Title:     doc.Title,
-			Snippet:   truncateForContext(doc.Text, webSourceSnippetChars),
+			Snippet:   truncateForContext(scrubSecretPatterns(doc.Text), webSourceSnippetChars),
 			FetchedAt: doc.FetchedAt.Unix(),
 			Cached:    doc.Cached,
 		})
@@ -141,6 +201,12 @@ func (s *Smith) researchForTurn(ctx context.Context, msgID int64, userText strin
 	}
 	if err := s.setMessageSources(ctx, msgID, sources); err != nil {
 		s.logf("web research: set message sources: %v", err)
+	}
+	if webResearchModel != "" && len(docs) == 0 && readerFailed > 0 {
+		return sources, nil, "smith: web page reader failed for every fetched result — citing sources without page extraction."
+	}
+	if webResearchModel != "" && readerFailed > 0 {
+		return sources, docs, "smith: web page reader failed for some results — those are cited without page extraction."
 	}
 	return sources, docs, ""
 }

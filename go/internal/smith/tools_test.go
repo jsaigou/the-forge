@@ -26,7 +26,7 @@ import (
 func TestToolEnv_ShapeFrozen(t *testing.T) {
 	// OperatorURLs and fetchable are data, not capabilities: the URL sets web_fetch checks against (the operator's own URLs and this turn's search
 	// results). They narrow what a tool may do; they hand it no way to mutate anything.
-	want := []string{"RunSelected", "KBSearch", "ListFindings", "Catalog", "Web", "HF", "HFDownload", "Now", "OperatorURLs", "fetchable"}
+	want := []string{"RunSelected", "KBSearch", "ListFindings", "Catalog", "Web", "WebReader", "HF", "HFDownload", "Now", "OperatorURLs", "fetchable"}
 	got := fieldNames(reflect.TypeOf(ToolEnv{}))
 	sort.Strings(want)
 	sort.Strings(got)
@@ -127,7 +127,7 @@ func TestTools_NoWriteAgainstRealStore(t *testing.T) {
 		"kb_search":        `{"query":"gtt"}`,
 		"catalog_lookup":   `{"kind":"configs"}`,
 		"web_search":       `{"query":"test"}`,
-		"web_fetch":        `{"url":"http://example.invalid"}`,
+		"web_fetch":        `{"url":"http://example.invalid","question":"what does this say?"}`,
 		"hf_search":        `{"query":"test"}`,
 		"hf_preflight":     `{"repo":"org/model"}`,
 		"download_status":  `{}`,

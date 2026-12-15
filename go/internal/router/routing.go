@@ -726,6 +726,7 @@ func (s *Server) catalogChain(ctx context.Context, model string, requestedBy str
 // client-sent value, unlike Config.ReasoningEffortDefault's client-wins
 // precedence (see 0086_model_aliases.sql's doc comment on why).
 func mergeForcedDefaults(body map[string]any, forced map[string]any) map[string]any {
+	forced = store.FilterModelAliasRequestDefaults(forced)
 	if len(forced) == 0 {
 		return body
 	}

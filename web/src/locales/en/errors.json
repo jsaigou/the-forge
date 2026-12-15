@@ -110,5 +110,6 @@
   "invalid_url": "This must be a full web address starting with http:// or https://.",
   "too_many_items": "There are too many entries.",
   "too_many_attempts": "Too many failed attempts. Wait a few minutes and try again.",
-  "invalid_value": "This value is not allowed."
+  "invalid_value": "This value is not allowed.",
+  "not_allowed": "This field is not allowed here."
 }

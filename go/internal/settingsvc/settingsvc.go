@@ -51,7 +51,7 @@ func init() {
 		"smith.missed_patterns", "smith.model", "smith.retention", "smith.schedule", "smith.self_review", "smith.settings",
 		"smith.tailscale.watch_peers", "smith.thresholds", "smith.tools", "smith.turn_budget",
 		"smith.web.cache_ttl", "smith.web.customfetch", "smith.web.customsearch", "smith.web.direct", "smith.web.enabled",
-		"smith.web.firecrawl.api_key", "smith.web.firecrawl", "smith.web.provider_order", "smith.web.searxng", "smith.web",
+		"smith.web.firecrawl.api_key", "smith.web.firecrawl", "smith.web.provider_order", "smith.web.reader_model", "smith.web.searxng", "smith.web",
 	} {
 		knownKeys[k] = true
 	}

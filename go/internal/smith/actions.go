@@ -257,10 +257,12 @@ type actionJSON Action
 func (a Action) MarshalJSON() ([]byte, error) {
 	_, mapped := procedureForAction(&a)
 	procedurizable := mapped && a.Status == StatusPending && !a.SelfEvicting
+	assessment := AssessAction(&a)
 	return json.Marshal(struct {
 		actionJSON
-		Procedurizable bool `json:"procedurizable"`
-	}{actionJSON(a), procedurizable})
+		Procedurizable bool             `json:"procedurizable"`
+		Assessment     ActionAssessment `json:"assessment"`
+	}{actionJSON(a), procedurizable, assessment})
 }
 
 // ActionResult is an executed action's outcome (execute.go). Message always
@@ -406,6 +408,9 @@ func (s *Smith) CreateAction(ctx context.Context, d ActionDraft) (*Action, error
 	if err != nil {
 		return nil, err
 	}
+	assess := AssessAction(a)
+	s.logf("action_judge: id=%d kind=%s risk=%s recommendation=%s confidence=%.2f flags=%v source=create",
+		a.ID, a.Kind, assess.Risk, assess.Recommendation, assess.Confidence, assess.Flags)
 	if s.d.Audit != nil {
 		if err := s.d.Audit.Write(ctx, store.AuditEntry{
 			Actor: d.CreatedBy, Action: "smith_action_create",
@@ -530,6 +535,9 @@ func (s *Smith) ApproveAction(ctx context.Context, id int64, actor string) (*Act
 	if err != nil {
 		return nil, err
 	}
+	assess := AssessAction(updated)
+	s.logf("action_judge: id=%d kind=%s risk=%s recommendation=%s confidence=%.2f flags=%v source=approve",
+		updated.ID, updated.Kind, assess.Risk, assess.Recommendation, assess.Confidence, assess.Flags)
 	if s.d.Audit != nil {
 		if err := s.d.Audit.Write(ctx, store.AuditEntry{
 			Actor: actor, Action: "smith_action_approve",

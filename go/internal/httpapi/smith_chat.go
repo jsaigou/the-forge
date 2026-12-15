@@ -275,6 +275,7 @@ func resolveAPIKeyWrite(submitted, currentReal string) string {
 
 type smithSettingsResponse struct {
 	Model                 string               `json:"model"`
+	WebReaderModel        string               `json:"web_reader_model"`
 	HandoffOfferings      []int64              `json:"handoff_offerings"`
 	BrainChain            []string             `json:"brain_chain"`
 	BuildRefreshWatchlist []string             `json:"build_refresh_watchlist"`
@@ -300,6 +301,7 @@ func (s *Server) smithSettingsView(ctx context.Context) smithSettingsResponse {
 	}
 	return smithSettingsResponse{
 		Model:                 s.deps.Smith.ModelSetting(ctx),
+		WebReaderModel:        s.deps.Smith.WebReaderModelSetting(ctx),
 		HandoffOfferings:      s.deps.Smith.HandoffOfferings(ctx),
 		BrainChain:            brainChain,
 		BuildRefreshWatchlist: s.deps.Smith.BuildRefreshWatchlist(ctx),
@@ -387,6 +389,7 @@ type smithBrainResidencyBody struct {
 
 type smithSettingsBody struct {
 	Model                 *string                  `json:"model"`
+	WebReaderModel        *string                  `json:"web_reader_model"`
 	HandoffOfferings      *[]int64                 `json:"handoff_offerings"`
 	BrainChain            *[]string                `json:"brain_chain"`
 	BuildRefreshWatchlist *[]string                `json:"build_refresh_watchlist"`
@@ -508,6 +511,13 @@ func (s *Server) handleSmithSettingsPut(w http.ResponseWriter, r *http.Request) 
 	if b.Model != nil {
 		raw, _ := json.Marshal(*b.Model)
 		if err := s.deps.Settings.Set(ctx, smith.SettingModel, raw); err != nil {
+			writeInternalError(w, err)
+			return
+		}
+	}
+	if b.WebReaderModel != nil {
+		raw, _ := json.Marshal(strings.TrimSpace(*b.WebReaderModel))
+		if err := s.deps.Settings.Set(ctx, smith.SettingWebReaderModel, raw); err != nil {
 			writeInternalError(w, err)
 			return
 		}
