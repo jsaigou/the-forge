@@ -70,6 +70,15 @@ func (s *Server) validateModelAlias(ctx context.Context, b modelAliasBody, exclu
 			fields["config_id"] = "does not exist"
 		}
 	}
+	if b.RequestDefaults != nil {
+		rf, rc := store.ValidateModelAliasRequestDefaults(b.RequestDefaults)
+		for k, v := range rf {
+			fields[k] = v
+		}
+		for k, v := range rc {
+			codes[k] = v
+		}
+	}
 	return fields, codes
 }
 

@@ -90,7 +90,8 @@ var moduleErrorFiles = []string{
 	filepath.Join("..", "specialist", "occupants.go"), // ConflictError{Code: ...}, ValidationError{Codes: ...}
 	filepath.Join("..", "store", "config_writes.go"),
 	filepath.Join("..", "store", "build_writes.go"),
-	filepath.Join("..", "store", "artifact_writes.go"), // ConfigInvalid codes: codes["field"] = "code"
+	filepath.Join("..", "store", "artifact_writes.go"),      // ConfigInvalid codes: codes["field"] = "code"
+	filepath.Join("..", "store", "model_alias_defaults.go"), // request_defaults validation codes
 }
 
 // scanModuleErrorCodes collects the literal codes the modules in moduleErrorFiles hand to the handlers: the Code field of a ConflictError

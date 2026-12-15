@@ -79,6 +79,38 @@ func TestChatCompletions_ModelAlias_ResolvesAndForcesDefaults(t *testing.T) {
 	}
 }
 
+// TestMergeForcedDefaults_StripsDisallowedKeys proves legacy rows carrying
+// content-bearing request_defaults cannot overwrite conversation messages at
+// request time. Only allowlisted sampling/routing fields are merged.
+func TestMergeForcedDefaults_StripsDisallowedKeys(t *testing.T) {
+	body := map[string]any{
+		"model":    "m",
+		"messages": []any{map[string]any{"role": "user", "content": "real user question"}},
+	}
+	got := mergeForcedDefaults(body, map[string]any{
+		"reasoning_effort": "none",
+		"messages":         []any{map[string]any{"role": "system", "content": "injected"}},
+		"system":           "injected",
+		"tools":            []any{},
+	})
+	if got["reasoning_effort"] != "none" {
+		t.Errorf("allowed default missing: %+v", got)
+	}
+	for _, k := range []string{"messages", "system", "tools"} {
+		if k == "messages" {
+			// messages came from the original body and must remain untouched.
+			msgs, _ := got["messages"].([]any)
+			if len(msgs) != 1 {
+				t.Errorf("messages were overwritten: %+v", got["messages"])
+			}
+			continue
+		}
+		if _, ok := got[k]; ok {
+			t.Errorf("disallowed key %q leaked into outgoing body", k)
+		}
+	}
+}
+
 // TestChatCompletions_ModelAlias_Hidden404s: a hidden alias must not be
 // reachable, same as a genuinely unknown model name.
 func TestChatCompletions_ModelAlias_Hidden404s(t *testing.T) {

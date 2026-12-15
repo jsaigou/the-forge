@@ -22,8 +22,9 @@ type firecrawlAdapter struct {
 }
 
 type firecrawlRequest struct {
-	URL     string   `json:"url"`
-	Formats []string `json:"formats"`
+	URL             string   `json:"url"`
+	Formats         []string `json:"formats"`
+	OnlyMainContent bool     `json:"onlyMainContent"`
 }
 
 type firecrawlResponse struct {
@@ -48,7 +49,7 @@ func (a *firecrawlAdapter) fetch(ctx context.Context, cfg ProviderConfig, target
 		headers["Authorization"] = "Bearer " + cfg.APIKey
 	}
 	res, err := doPostJSON(ctx, a.client, a.userAgent, endpoint,
-		firecrawlRequest{URL: targetURL, Formats: []string{"markdown"}}, headers, fetchTimeout)
+		firecrawlRequest{URL: targetURL, Formats: []string{"markdown"}, OnlyMainContent: true}, headers, fetchTimeout)
 	dur := time.Since(start).Milliseconds()
 	if err != nil {
 		return nil, Attempt{Provider: "firecrawl", OK: false, Detail: err.Error(), DurationMS: dur}

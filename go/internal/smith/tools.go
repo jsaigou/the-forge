@@ -102,8 +102,9 @@ type ToolEnv struct {
 	RunSelected  func(ctx context.Context, checkIDs []string) ([]Finding, error)
 	KBSearch     func(ctx context.Context, q string, limit int) ([]KBResult, error)
 	ListFindings func(ctx context.Context, since time.Time, sev string, limit int) ([]StoredFinding, error)
-	Catalog      catalogReader  // nil-tolerant
-	Web          webReader      // nil-tolerant
+	Catalog      catalogReader // nil-tolerant
+	Web          webReader     // nil-tolerant
+	WebReader    func(ctx context.Context, doc *web.Document, question string) (*WebExtract, error)
 	HF           hfReader       // nil-tolerant
 	HFDownload   hfDownloadTool // nil-tolerant; see hfDownloadTool's doc comment re: ProposeJob
 	Now          func() time.Time
@@ -136,6 +137,7 @@ func (s *Smith) toolEnv(_ context.Context) *ToolEnv {
 	if s.d.Web != nil {
 		env.Web = s.d.Web
 	}
+	env.WebReader = s.readWebPage
 	if s.d.HF != nil {
 		env.HF = s.d.HF
 	}
@@ -211,6 +213,13 @@ func intProp(desc string) map[string]any {
 	return map[string]any{"type": "integer", "description": desc}
 }
 
+// webSearchSnippetChars caps each search-hit snippet handed to the model.
+// Real providers return ~150-400 chars; the cap bounds pathological payloads.
+const (
+	webSearchSnippetChars = 600
+	webFetchToolTimeout   = 75 * time.Second // 30s fetch + 45s reader budget
+)
+
 // toolRegistry is the v1 tool catalog. Order here is the stable
 // display/enumeration order.
 var toolRegistry = []Tool{
@@ -278,11 +287,13 @@ var toolRegistry = []Tool{
 	},
 	{
 		ID:          "web_fetch",
-		Description: "Fetch and extract the readable text of one URL (only when web research is enabled).",
+		Description: "Fetch one URL and have a separate no-tools reader answer the question from the page. Returns a short grounded answer with quotes, not the full raw page (only when web research is enabled).",
 		Params: objectSchema(map[string]any{
-			"url": strProp("the URL to fetch"),
-		}, "url"),
+			"url":      strProp("the URL to fetch (must be a URL returned by web_search this turn or written by the operator)"),
+			"question": strProp("what to extract or answer from this page"),
+		}, "url", "question"),
 		Network: true,
+		Timeout: webFetchToolTimeout,
 		Run:     webFetchTool,
 	},
 	{
@@ -655,8 +666,8 @@ func webSearchTool(ctx context.Context, env *ToolEnv, args json.RawMessage) (any
 	}
 	for i, r := range results {
 		env.fetchable[canonicalURL(r.URL)] = true
-		hits[i] = hit{Title: scrubSecretPatterns(r.Title), URL: r.URL, Snippet: scrubSecretPatterns(r.Snippet)}
-		sources[i] = MessageSource{Provider: r.Engine, URL: r.URL, Title: r.Title, Snippet: truncateForContext(r.Snippet, webSourceSnippetChars), FetchedAt: now.Unix()}
+		hits[i] = hit{Title: scrubSecretPatterns(r.Title), URL: r.URL, Snippet: truncateForContext(scrubSecretPatterns(r.Snippet), webSearchSnippetChars)}
+		sources[i] = MessageSource{Provider: r.Engine, URL: r.URL, Title: r.Title, Snippet: truncateForContext(scrubSecretPatterns(r.Snippet), webSourceSnippetChars), FetchedAt: now.Unix()}
 	}
 	return webToolResult{Payload: map[string]any{"results": hits}, Sources: sources}, nil
 }
@@ -666,13 +677,17 @@ func webFetchTool(ctx context.Context, env *ToolEnv, args json.RawMessage) (any,
 		return webToolResult{Payload: map[string]any{"unavailable": "web research is not enabled"}}, nil
 	}
 	var a struct {
-		URL string `json:"url"`
+		URL      string `json:"url"`
+		Question string `json:"question"`
 	}
 	if err := json.Unmarshal(args, &a); err != nil {
 		return nil, fmt.Errorf("web_fetch: invalid arguments: %w", err)
 	}
 	if strings.TrimSpace(a.URL) == "" {
 		return nil, fmt.Errorf("web_fetch: url must not be empty")
+	}
+	if strings.TrimSpace(a.Question) == "" {
+		return nil, fmt.Errorf("web_fetch: question must not be empty")
 	}
 	if key := canonicalURL(a.URL); !env.fetchable[key] && !env.OperatorURLs[key] {
 		return nil, fmt.Errorf("web_fetch: only a URL returned by web_search in this turn, or one the operator wrote in their message, can be fetched; run web_search first")
@@ -681,8 +696,30 @@ func webFetchTool(ctx context.Context, env *ToolEnv, args json.RawMessage) (any,
 	if err != nil {
 		return nil, fmt.Errorf("web_fetch: %w", err)
 	}
-	text := scrubSecretPatterns(truncateForContext(doc.Text, webDocContextChars))
-	source := MessageSource{Provider: doc.Provider, URL: doc.URL, Title: doc.Title, Snippet: truncateForContext(doc.Text, webSourceSnippetChars), FetchedAt: doc.FetchedAt.Unix(), Cached: doc.Cached}
+	if env.WebReader != nil {
+		extract, err := env.WebReader(ctx, doc, a.Question)
+		if err != nil {
+			return nil, fmt.Errorf("web_fetch: %w", err)
+		}
+		safeQuotes := make([]WebQuote, len(extract.Quotes))
+		for i, q := range extract.Quotes {
+			safeQuotes[i] = WebQuote{Text: scrubSecretPatterns(q.Text)}
+		}
+		safeAnswer := scrubSecretPatterns(extract.Answer)
+		source := MessageSource{Provider: doc.Provider, URL: doc.URL, Title: doc.Title, Snippet: truncateForContext(safeAnswer, webSourceSnippetChars), FetchedAt: doc.FetchedAt.Unix(), Cached: doc.Cached}
+		return webToolResult{
+			Payload: map[string]any{
+				"url": doc.URL, "title": scrubSecretPatterns(doc.Title),
+				"answer": safeAnswer, "quotes": safeQuotes, "found": extract.Found,
+				"retrieved_at": doc.FetchedAt.UTC().Format(time.RFC3339),
+				"provider":     doc.Provider, "cached": doc.Cached,
+				"content_chars": len(doc.Text), "truncated": doc.Truncated,
+			},
+			Sources: []MessageSource{source},
+		}, nil
+	}
+	text := truncateForContext(scrubSecretPatterns(doc.Text), webDocContextChars)
+	source := MessageSource{Provider: doc.Provider, URL: doc.URL, Title: doc.Title, Snippet: truncateForContext(scrubSecretPatterns(doc.Text), webSourceSnippetChars), FetchedAt: doc.FetchedAt.Unix(), Cached: doc.Cached}
 	return webToolResult{
 		Payload: map[string]any{"title": scrubSecretPatterns(doc.Title), "url": doc.URL, "text": text, "truncated": doc.Truncated || len(doc.Text) > webDocContextChars},
 		Sources: []MessageSource{source},

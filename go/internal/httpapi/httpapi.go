@@ -436,16 +436,16 @@ type lifecycleResult struct {
 func New(deps Deps) *Server {
 	bgCtx, bgCancel := context.WithCancel(context.Background())
 	s := &Server{
-		deps:          deps,
-		slotLoading:   map[string]slotTransition{},
-		slotUnloading: map[string]slotTransition{},
-		slotLastLoad:  map[string]loadRecord{},
-		ops:           newOperationRegistry(),
+		deps:              deps,
+		slotLoading:       map[string]slotTransition{},
+		slotUnloading:     map[string]slotTransition{},
+		slotLastLoad:      map[string]loadRecord{},
+		ops:               newOperationRegistry(),
 		stepUpLimiter:     authz.NewRateLimiter(5, 5*time.Minute),
 		stepUpUserLimiter: authz.NewRateLimiter(20, 15*time.Minute),
-		heartbeatStop: make(chan struct{}),
-		bgCtx:         bgCtx,
-		bgCancel:      bgCancel,
+		heartbeatStop:     make(chan struct{}),
+		bgCtx:             bgCtx,
+		bgCancel:          bgCancel,
 	}
 	if deps.Engine != nil {
 		for _, slot := range deps.Engine.Slots() {
@@ -684,6 +684,9 @@ func (s *Server) registerV1Routes(mux *http.ServeMux) {
 	// in-memory status map — no state change beyond that, same posture as
 	// the reads above it.
 	mux.Handle("POST /api/v1/smith/web/probe", s.requireRole(authz.RoleOperator)(http.HandlerFunc(s.handleSmithWebProbe)))
+	// Shared deterministic prompt-injection/redaction guard for Smith and our
+	// LibreChat webfetch MCP. No raw text persisted; metadata-only response.
+	mux.Handle("POST /api/v1/smith/guard", s.requireRole(authz.RoleOperator)(http.HandlerFunc(s.handleSmithGuard)))
 	// Smith P6 — domain modules (docs/v5-smith.md §4.9). FR6/FR7 (binary
 	// tracking, ComfyUI pruning) are ordinary checks + a delete_files
 	// action, no dedicated routes; FR4 (model sourcing) is a standalone

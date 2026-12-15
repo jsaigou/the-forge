@@ -447,6 +447,11 @@ func (s *Server) tryBackends(ctx context.Context, w http.ResponseWriter, r *http
 				// substitute is still attributable. A 5xx triggers
 				// ErrorHandler/failover below and these bytes are never
 				// sent, so setting them unconditionally is harmless.
+				// Always-additive route provenance under distinct header names
+				// (X-Forge-Model-Served remains reserved for capability
+				// substitution disclosure).
+				resp.Header.Set("X-Forge-Route-Requested", model)
+				resp.Header.Set("X-Forge-Route-Served", b.Name)
 				if b.CapabilitySubstitutionMode != "" {
 					resp.Header.Set("X-Forge-Model-Requested", model)
 					resp.Header.Set("X-Forge-Model-Served", b.Name)
