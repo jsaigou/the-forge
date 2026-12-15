@@ -1,6 +1,7 @@
 # Smith prompt-injection guard plan
 
-Status: **in progress** (started 2026-12-15). This is the durable plan and
+Status: **implemented and deployed** (started 2026-12-15; remaining validation
+items noted below). This is the durable plan and
 progress log for hardening Smith against prompt injection from web content,
 model cards, logs, findings, KB text, and tool output. No a0 payload behavior
 is changed; LibreChat/OpenCode remain compatible.
@@ -68,16 +69,28 @@ is changed; LibreChat/OpenCode remain compatible.
   + router merge defence + tests).
 - [x] Braineval adversarial scenarios and production-shaped fenced tool
   results; stale production-model guard updated.
-- [ ] Optional LLM guard model benchmark: candidates
+- [x] Optional LLM guard model benchmark: candidates
   (`lfm3-1-7b`, `gemma4-e4b-qat`, `granite-guardian-4.1-8b`,
   `d1-2b`/`d1-omni-2b`, `qwen3-swallow-8b`), memory/latency/injection tests.
-- [ ] Reader model benchmark and selection, dedicated specialist-slot plan
+  **Result 2026-12-16:** only `gemma4-e4b-qat` fit the
+  remaining live model budget (6.8 GiB on scratch slot a3; d1 is specialist-owned,
+  the others need 11.6–15.3 GiB and would evict production). On a 4-case guard
+  probe it got 3/4 (missed the camouflaged-injection sentence, grading it high
+  and mislabelling the flag) at ~0.4s/request. Decision: keep the optional LLM
+  guard **off**; deterministic `internal/guard` stays the primary screen.
+- [~] Reader model benchmark and selection, dedicated specialist-slot plan
   with declared memory; 5 s guard ceiling and lookup latency separate.
+  **Result 2026-12-16:** `gemma4-e4b-qat` on a3 answered 4/4 reader cases
+  (injection refusal, grounded quote, no-answer refusal, fact extraction),
+  all valid JSON with verbatim quotes, p50 1.28s / max 1.39s, 6.8 GiB.
+  `smith.web.reader_model` stays unset (inherits the active brain) because a
+  separate model would load on demand / need a declared always-on occupant;
+  `gemma4-e4b-qat` is the recommended small reader candidate if a dedicated
+  occupant is later approved. Scratch slot a3 was unloaded and restored.
 - [x] Reader `web_fetch(url, question)` extraction call (separate no-tools
   call), bounded source/answer/quotes, citations; `web:true` uses same path.
   Reader model setting `smith.web.reader_model` exposed in Smith settings API
-  (raw stored value; unset inherits active brain/chain). Benchmark/occupant
-  declaration still pending.
+  (raw stored value; unset inherits active brain/chain).
 - [x] Deterministic intent/action judge for Smith proposals embedded in
   Action JSON (`assessment`) + logs; dangerous rule matching, malformed
   detail fail-toward-review, conservative merge helper for an optional LLM
@@ -85,32 +98,42 @@ is changed; LibreChat/OpenCode remain compatible.
 - [x] Camofox switched to official `ghcr.io/jo-inc/camofox-browser:latest`;
   Dockhand per-container auto-update handles daily digest checks/scans;
   custom timer removed; local patches archived and current container healthy.
-- [~] LibreChat `webfetch` MCP guard integration: shared deterministic
+- [x] LibreChat `webfetch` MCP guard integration: shared deterministic
   endpoint `POST /api/v1/smith/guard` implemented; core webfetch.py updated
-  with untrusted framing and opt-in `FORGE_GUARD_URL` (5s timeout, fail-closed
-  when enabled). Not enabled yet — requires Forge deploy + key + env wiring.
+  with untrusted framing and `FORGE_GUARD_URL` (5s timeout, fail-closed).
+  Wired on core 2026-12-16 with a Forge operator key in the container env;
+  live smoke verified redaction/flagging of injected credential content and a
+  real example.com fetch through Firecrawl + guard.
 
 ### Wave 2 — integration
 
 - [~] Wire reader role/config (done: setting + API; reader uses active brain
-  fallback); memory declaration/occupant benchmark pending.
+  fallback); `gemma4-e4b-qat` benchmarked as small-reader candidate; dedicated
+  always-on occupant decision left to the operator.
 - [x] Shared deterministic guard endpoint for Smith/LibreChat MCP
   (`POST /api/v1/smith/guard`).
-- [~] Guard metadata persisted in tool-call evidence (`guard`) + structured
-  logs; UI chips/retention display still pending.
-- [~] Routing hardening: always-on provenance headers (`X-Forge-Model-Requested`,
-  `X-Forge-Model-Served`) plus existing substitution headers done; shared
-  passive health, bounded busy wait/`429 Retry-After`, replay-safety
-  classification still pending.
+- [x] Guard metadata persisted in tool-call evidence (`guard`) + structured
+  logs; `ToolCallCard` shows risk/redacted/flag chips with annotations tooltip,
+  and Settings → Smith → Retention notes guard metadata is metadata-only and
+  follows conversation history.
+- [x] Routing hardening: always-on provenance headers (`X-Forge-Model-Requested`,
+  `X-Forge-Model-Served`) plus existing substitution headers; shared passive
+  health (3 consecutive remote failures → 30s degraded skip when a fallback
+  remains), bounded busy wait (`busy_wait_timeout_s`, default 120s → 429
+  `busy_wait_timeout` + `Retry-After: 5` without counting a slot error), and
+  replay-safety classification (`safe`/`ambiguous`/`unsafe`; client cancel and
+  deadline stop failover instead of duplicating work).
 
 ### Wave 3 — validation
 
 - [~] Automated adversarial/guard tests added and passing (`go/internal/guard`,
   `internal/smith`, `cmd/braineval` injection scenarios); full live braineval
   run across candidate brains/guards still pending (requires scratch-slot GPU
-  benchmarking).
-- [ ] Memory/performance validation with worst-case large model loaded.
-- [~] Router non-mutation/compat tests passing; core LibreChat webfetch MCP
-  script updated + restarted (guard opt-in disabled until Forge deploy/key);
-  live webfetch smoke with guard enabled pending.
-- [ ] Optional LLM guard enable decision (default off until criteria pass).
+  benchmarking; `gemma4-e4b-qat` reader/guard probe run 2026-12-16).
+- [~] Memory/performance validation with worst-case large model loaded (small
+  reader candidate measured at 6.8 GiB beside production Qwen4; worst-case
+  combination not re-run).
+- [x] Router non-mutation/compat tests passing; core LibreChat webfetch MCP
+  script updated, restarted, guard enabled, and live webfetch smoke passed.
+- [x] Optional LLM guard enable decision: stay off for now; deterministic
+  guard is primary, LLM guard must never lower a deterministic finding.

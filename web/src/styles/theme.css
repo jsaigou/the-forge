@@ -1876,6 +1876,8 @@ a.go.loaded { cursor: pointer; }
    disk space…" chip row while a round is otherwise silent. */
 .smith-toolcall { margin-bottom: 2px; }
 .smith-tool-activity { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
+.smith-guard-chips { display: inline-flex; align-items: center; gap: 3px; flex-wrap: wrap; }
+.smith-guard-flag { font-size: 9px; color: var(--text-mute); }
 
 .smith-markdown { display: flex; flex-direction: column; gap: 6px; }
 .smith-markdown p { margin: 0; }

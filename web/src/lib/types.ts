@@ -3006,6 +3006,14 @@ export interface SmithToolActivityEvent {
 
 // One call inside a tool_call message's evidence (parsed from the raw JSON
 // string on SmithMessage.evidence — mirrors go/internal/smith.toolCallRecord).
+export interface SmithToolCallGuard {
+  risk: "none" | "low" | "medium" | "high" | string;
+  flags?: string[];
+  annotations?: string[];
+  redacted?: boolean;
+  latency_ms?: number;
+}
+
 export interface SmithToolCallRecord {
   id: string;
   name: string;
@@ -3014,6 +3022,9 @@ export interface SmithToolCallRecord {
   summary: string;
   duration_ms: number;
   error: string | null;
+  // Metadata-only guard findings from the backend (never raw tool output or
+  // secrets). Omitted when the screened result was clean.
+  guard?: SmithToolCallGuard;
 }
 
 export interface SmithToolCallEvidence {

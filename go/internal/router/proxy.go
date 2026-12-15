@@ -14,8 +14,11 @@ import (
 	"net/http/httputil"
 	"net/netip"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	"github.com/jsaigou/the-forge/internal/authz"
 )
@@ -289,6 +292,16 @@ func (s *Server) tryBackends(ctx context.Context, w http.ResponseWriter, r *http
 	cfg := s.cfg()
 	flightFrom(ctx).setModel(model)
 
+	// Passive per-upstream health (shared across aliases on the same
+	// provider/base): skip a degraded remote backend when another backend
+	// remains in the chain. A single-backend route still attempts the request.
+	hkey := backendHealthKey(b)
+	if hkey != "" && idx+1 < len(chain) && s.healthTracker().degraded(hkey) {
+		cl.add(b.Name + ":skip(degraded)")
+		s.tryBackends(ctx, w, r, model, body, chain, idx+1, cl)
+		return
+	}
+
 	// Gate: health/busy check for foundry_slot backends.
 	// busyMode is read from the store's Settings KV (router.busy_mode) so
 	// runtime changes take effect without a config reload.
@@ -331,6 +344,11 @@ func (s *Server) tryBackends(ctx context.Context, w http.ResponseWriter, r *http
 	// (Sprint 8) to decide whether a connection-level failure is eligible
 	// for an auto-bypass retry against resolved.DirectUpstreamURL.
 	compressorFronted := resolved.CompressorFronted
+
+	// Record whether this slot was already busy when the request arrived;
+	// a deadline while queued behind it is a busy-wait timeout (429) rather
+	// than a generic backend outage.
+	busyAtArrival := b.Kind == "foundry_slot" && s.catalog() != nil && s.catalog().IsBusy(probePort(b), cfg.healthTTL())
 
 	// Mutate body: overwrite model with wire_model, and — for remote
 	// backends only, gated by the operator's usage.inject_stream_usage
@@ -411,6 +429,39 @@ func (s *Server) tryBackends(ctx context.Context, w http.ResponseWriter, r *http
 			upstreamOverride = ""
 		}
 
+		// Bound a busy-slot wait only for the last backend in the chain (the
+		// one that would otherwise queue indefinitely behind a single busy
+		// slot and eventually 502 on request timeout). The timer cancels the
+		// attempt only if response headers have not arrived; once headers are
+		// in (ModifyResponse), streaming generation may run as long as it
+		// needs. A busy timeout surfaces as 429 busy_wait_timeout with
+		// Retry-After in ErrorHandler.
+		var busyTimedOut atomic.Bool
+		var busyTimer *time.Timer
+		var attemptCancel context.CancelFunc
+		if busyAtArrival && idx+1 >= len(chain) {
+			if d := cfg.busyWaitTimeout(); d > 0 {
+				var actx context.Context
+				actx, attemptCancel = context.WithCancel(r.Context())
+				r = r.WithContext(actx)
+				busyTimer = time.AfterFunc(d, func() {
+					busyTimedOut.Store(true)
+					attemptCancel()
+				})
+				defer func() {
+					if busyTimer != nil {
+						busyTimer.Stop()
+					}
+					attemptCancel()
+				}()
+			}
+		}
+		stopBusyTimer := func() {
+			if busyTimer != nil {
+				busyTimer.Stop()
+			}
+		}
+
 		proxy := &httputil.ReverseProxy{
 			Rewrite: func(pr *httputil.ProxyRequest) {
 				pr.Out.URL.Scheme = targetURL.Scheme
@@ -440,6 +491,9 @@ func (s *Server) tryBackends(ctx context.Context, w http.ResponseWriter, r *http
 				pr.Out.ContentLength = int64(len(mutatedBody))
 			},
 			ModifyResponse: func(resp *http.Response) error {
+				// Headers arrived: the slot is no longer just queueing behind
+				// another generation, so stop the busy-wait timer.
+				stopBusyTimer()
 				// Disclosure (capability-tier substitution, Sprint P3): a
 				// substitute never rewrites the response body (usage.go's
 				// no-buffering rule) — instead it discloses via headers,
@@ -487,14 +541,25 @@ func (s *Server) tryBackends(ctx context.Context, w http.ResponseWriter, r *http
 						cl.setLayer(layerCompressor)
 					case !bypass && compressorFronted && resp.Header.Get(headerForgeCompressReached) != "":
 						cl.setLayer(layerBackend)
+						if hkey != "" {
+							s.healthTracker().recordFailure(hkey)
+						}
 					case !bypass && compressorFronted:
 						// Compressor-fronted but neither header present — an
 						// older build without this signal. Ambiguous: don't
 						// overwrite with a guess.
 					default:
 						cl.setLayer(layerBackend)
+						if hkey != "" {
+							s.healthTracker().recordFailure(hkey)
+						}
 					}
 					return &upstreamError{status: resp.StatusCode}
+				}
+				if hkey != "" {
+					if resp.StatusCode < 500 {
+						s.healthTracker().recordSuccess(hkey)
+					}
 				}
 				if resp.StatusCode >= 400 {
 					cl.add(b.Name + ":4xx:" + strconv.Itoa(resp.StatusCode))
@@ -550,9 +615,29 @@ func (s *Server) tryBackends(ctx context.Context, w http.ResponseWriter, r *http
 				return nil
 			},
 			ErrorHandler: func(rw http.ResponseWriter, req *http.Request, err error) {
+				stopBusyTimer()
 				// Transport error or ModifyResponse error. No bytes written to
 				// rw yet — safe to fail over (or bypass). Classify for the
 				// audit detail.
+				// Busy-wait timeout: the slot was already busy at arrival and
+				// the attempt expired while queued behind it (either our
+				// busy-wait timer or the request deadline). Surface a retryable
+				// 429 (with Retry-After) instead of mislabelling it as
+				// all_backends_unavailable, and do not count it as a slot
+				// failure.
+				if busyAtArrival && idx+1 >= len(chain) &&
+					(busyTimedOut.Load() || errors.Is(err, context.DeadlineExceeded) || errors.Is(req.Context().Err(), context.DeadlineExceeded) || os.IsTimeout(err)) {
+					cl.add(b.Name + ":busy_timeout")
+					s.auditOutcome(ctx, model, "error", "busy_wait_timeout:"+cl.String())
+					rw.Header().Set("Retry-After", "5")
+					writeJSON(rw, http.StatusTooManyRequests, map[string]string{
+						"error":         "busy_wait_timeout",
+						"model":         model,
+						"retry_after_s": "5",
+						"message":       model + " is busy and the wait deadline expired; retry shortly.",
+					})
+					return
+				}
 				if b.Kind == "foundry_slot" {
 					s.recordSlotError(b.Port)
 				}
@@ -560,7 +645,17 @@ func (s *Server) tryBackends(ctx context.Context, w http.ResponseWriter, r *http
 				if errors.As(err, &ue) {
 					// Layer already classified in ModifyResponse above — a 5xx
 					// only reaches here after that branch already set it.
+					safety := classifyAttemptFailure(nil, ue.status, busyTimedOut.Load())
 					cl.add(b.Name + ":5xx:" + strconv.Itoa(ue.status))
+					if safety == replayUnsafe {
+						s.auditOutcome(ctx, model, "error", "replay_unsafe:"+cl.String())
+						writeJSON(rw, http.StatusGatewayTimeout, map[string]string{
+							"error":   "request_deadline_exceeded",
+							"model":   model,
+							"message": model + " request deadline expired before a response committed.",
+						})
+						return
+					}
 					s.tryBackends(ctx, rw, req, model, body, chain, idx+1, cl)
 					return
 				}
@@ -584,12 +679,40 @@ func (s *Server) tryBackends(ctx context.Context, w http.ResponseWriter, r *http
 					attemptBackend(rw, req, resolved.DirectUpstreamURL, true)
 					return
 				}
+				safety := classifyAttemptFailure(err, 0, busyTimedOut.Load())
 				cl.add(b.Name + ":error")
 				if !bypass && compressorFronted {
 					cl.setLayer(layerCompressor)
 				} else {
 					cl.setLayer(layerBackend)
+					if hkey != "" {
+						s.healthTracker().recordFailure(hkey)
+					}
 				}
+				if safety == replayUnsafe {
+					// Client disappeared or the whole request deadline expired:
+					// retrying another backend cannot help and could duplicate
+					// work.
+					if errors.Is(err, context.Canceled) || errors.Is(req.Context().Err(), context.Canceled) {
+						cl.add(b.Name + ":client_canceled")
+						s.auditOutcome(ctx, model, "error", "client_canceled:"+cl.String())
+						writeJSON(rw, 499, map[string]string{
+							"error":   "client_canceled",
+							"model":   model,
+							"message": "client canceled the request",
+						})
+						return
+					}
+					cl.add(b.Name + ":deadline_exceeded")
+					s.auditOutcome(ctx, model, "error", "request_deadline_exceeded:"+cl.String())
+					writeJSON(rw, http.StatusGatewayTimeout, map[string]string{
+						"error":   "request_deadline_exceeded",
+						"model":   model,
+						"message": model + " request deadline expired before a response committed.",
+					})
+					return
+				}
+				cl.attempts[len(cl.attempts)-1] += "(" + string(safety) + ")"
 				s.tryBackends(ctx, rw, req, model, body, chain, idx+1, cl)
 			},
 			FlushInterval: -1,

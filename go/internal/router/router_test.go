@@ -2968,3 +2968,80 @@ func TestChatCompletions_DoesNotForwardTheCallersAuthorization(t *testing.T) {
 		})
 	}
 }
+
+func TestChatCompletions_BusyWaitTimeoutReturns429(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(400 * time.Millisecond)
+		w.Write([]byte(`{"id":"late","object":"chat.completion","choices":[]}`))
+	}))
+	defer up.Close()
+
+	cat := newFakeCatalog()
+	port := portFromURL(t, up.URL)
+	cat.setProbe(port, SlotProbe{Healthy: true})
+	cat.setBusy(port, true)
+
+	cfg := testCfg(
+		[]Backend{{Name: "busy", Kind: "foundry_slot", Port: port}},
+		[]Route{{Model: "m", Primary: "busy"}},
+	)
+	cfg.BusyWaitTimeoutS = 0.05
+	srv := NewWithDeps(Deps{Cfg: cfg, Catalog: cat, Auth: &stubAuth{validToken: "x"}})
+
+	req := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(`{"model":"m","messages":[{"role":"user","content":"hi"}]}`))
+	req.RemoteAddr = "100.64.0.1:1234"
+	rec := httptest.NewRecorder()
+	start := time.Now()
+	srv.Handler().ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("status = %d, want 429 (body: %s)", rec.Code, rec.Body.String())
+	}
+	if got := rec.Header().Get("Retry-After"); got != "5" {
+		t.Errorf("Retry-After = %q, want 5", got)
+	}
+	if !strings.Contains(rec.Body.String(), `"error":"busy_wait_timeout"`) {
+		t.Errorf("body = %s, want busy_wait_timeout", rec.Body.String())
+	}
+	if elapsed := time.Since(start); elapsed > 350*time.Millisecond {
+		t.Errorf("busy wait took %v, want bounded ~50ms", elapsed)
+	}
+}
+
+func TestChatCompletions_BusyWaitTimerDoesNotCutActiveGeneration(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		// Simulate a slot that became busy only after accepting our request:
+		// headers arrive quickly, body takes longer than the busy timer.
+		w.WriteHeader(http.StatusOK)
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+		time.Sleep(150 * time.Millisecond)
+		w.Write([]byte(`{"id":"ok","object":"chat.completion","choices":[]}`))
+	}))
+	defer up.Close()
+
+	cat := newFakeCatalog()
+	port := portFromURL(t, up.URL)
+	cat.setProbe(port, SlotProbe{Healthy: true})
+	cat.setBusy(port, true)
+
+	cfg := testCfg(
+		[]Backend{{Name: "busy", Kind: "foundry_slot", Port: port}},
+		[]Route{{Model: "m", Primary: "busy"}},
+	)
+	cfg.BusyWaitTimeoutS = 0.05
+	srv := NewWithDeps(Deps{Cfg: cfg, Catalog: cat, Auth: &stubAuth{validToken: "x"}})
+
+	req := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(`{"model":"m","messages":[{"role":"user","content":"hi"}]}`))
+	req.RemoteAddr = "100.64.0.1:1234"
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body: %s)", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), `"ok"`) {
+		t.Errorf("body = %s, want completed generation", rec.Body.String())
+	}
+}

@@ -37,7 +37,11 @@ type RouterConfig struct {
 	CompressorPassthroughAll      bool     `json:"-"`
 	CompressorPassthroughServices []string `json:"-"`
 	EnsureLoadedTimeoutS          float64  `json:"ensure_loaded_timeout_s"`
-	EmbeddingURL                  string   `json:"embedding_url"`
+	// BusyWaitTimeoutS bounds how long a request queued behind a busy local
+	// slot waits for response headers before returning a retryable 429 with
+	// Retry-After. 0 uses the default (120s); negative disables the bound.
+	BusyWaitTimeoutS float64 `json:"busy_wait_timeout_s"`
+	EmbeddingURL     string  `json:"embedding_url"`
 	// TTSURL is the forge-tts upstream for the a0 TTS passthrough (Tier 1
 	// Sprint 3) — same shape as EmbeddingURL: a static single-upstream
 	// passthrough, no routing/failover/scheduling (forge-tts is an
@@ -193,6 +197,9 @@ func (c *RouterConfig) applyDefaults() {
 	if c.EnsureLoadedTimeoutS == 0 {
 		c.EnsureLoadedTimeoutS = 320
 	}
+	if c.BusyWaitTimeoutS == 0 {
+		c.BusyWaitTimeoutS = 120
+	}
 }
 
 func (c *RouterConfig) validate() error {
@@ -304,6 +311,15 @@ func (c *RouterConfig) healthTTL() time.Duration {
 // ensureLoadedTimeout returns the on-demand load timeout as a time.Duration.
 func (c *RouterConfig) ensureLoadedTimeout() time.Duration {
 	return secs(c.EnsureLoadedTimeoutS)
+}
+
+// busyWaitTimeout returns the busy-slot queue-wait bound as a time.Duration.
+// Zero means unbounded (legacy wait-forever behavior).
+func (c *RouterConfig) busyWaitTimeout() time.Duration {
+	if c.BusyWaitTimeoutS < 0 {
+		return 0
+	}
+	return secs(c.BusyWaitTimeoutS)
 }
 
 func secs(s float64) time.Duration {

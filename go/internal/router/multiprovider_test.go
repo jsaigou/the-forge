@@ -90,7 +90,7 @@ func newMultiProviderServer(t *testing.T, db *store.DB, settings *fakeSettings) 
 	return NewWithDeps(Deps{
 		Cfg:          testCfg(nil, nil),
 		StoreCatalog: db.Catalog(),
-		Routing:     db.Routing(),
+		Routing:      db.Routing(),
 		Settings:     settings,
 		Auth:         &stubAuth{validToken: "x"},
 	})
@@ -291,4 +291,56 @@ func findProviderRow(db *store.DB, name string) (store.ProviderRow, bool, error)
 		}
 	}
 	return store.ProviderRow{}, false, nil
+}
+
+// TestMultiProvider_PassiveHealthSkipsDegradedPrimary: after 3 consecutive
+// 5xx failures, the degraded remote backend is skipped on the next request
+// even with a single-chain failover config, sending traffic straight to the
+// healthy fallback.
+func TestMultiProvider_PassiveHealthSkipsDegradedPrimary(t *testing.T) {
+	aiandSrv, aiandModel := newRecordingUpstream(t, "aiand", 200)
+	qwenSrv, qwenModel := newRecordingUpstream(t, "qwen", 500)
+
+	db, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	seedGLMGroup(t, db, aiandSrv.URL, qwenSrv.URL, 10, true)
+
+	settings := newFakeSettings()
+	settings.set("router.provider_failover", []byte("true"))
+	srv := newMultiProviderServer(t, db, settings)
+
+	var qwenHits, aiandHits atomic.Int32
+	qwenSrv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		qwenHits.Add(1)
+		w.WriteHeader(http.StatusInternalServerError)
+	})
+	aiandSrv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		aiandHits.Add(1)
+		w.Write([]byte(`{"id":"aiand","object":"chat.completion","choices":[]}`))
+	})
+	_ = aiandModel
+	_ = qwenModel
+
+	for i := 0; i < 3; i++ {
+		rec := chatForModel(srv, "glm-5.2")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("request %d: code=%d body=%s", i, rec.Code, rec.Body.String())
+		}
+	}
+	if qwenHits.Load() != 3 || aiandHits.Load() != 3 {
+		t.Fatalf("before degradation: qwen=%d aiand=%d, want 3/3", qwenHits.Load(), aiandHits.Load())
+	}
+	rec := chatForModel(srv, "glm-5.2")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("degraded skip request: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if qwenHits.Load() != 3 {
+		t.Errorf("qwen hits = %d, want 3 (degraded primary should be skipped)", qwenHits.Load())
+	}
+	if aiandHits.Load() != 4 {
+		t.Errorf("aiand hits = %d, want 4", aiandHits.Load())
+	}
 }

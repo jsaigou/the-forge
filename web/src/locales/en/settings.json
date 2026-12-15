@@ -511,6 +511,7 @@
     "retention": {
       "prune_label": "Prune old findings + web cache automatically",
       "description": "A finding attached to an open or closed investigation is never pruned, at any age, regardless of these settings — only standalone sweep findings age out. 0 keeps a tier forever.",
+      "guard_note": "Tool-call guard metadata (risk, flags, redaction markers — never raw output or secrets) is stored with Smith's conversation history; these retention settings prune only findings and the web cache.",
       "last_run": "Last run {{when}} — deleted {{findings}} findings, {{cache}} web cache rows.",
       "never_run": "No prune has run yet — runs automatically every 6h once smith is started.",
       "ok_days": "\"ok\" findings, days",

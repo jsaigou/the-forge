@@ -1,5 +1,61 @@
 import { useTranslation } from "react-i18next";
-import type { SmithToolActivityEvent, SmithToolCallEvidence } from "../../lib/types";
+import type { SmithToolActivityEvent, SmithToolCallEvidence, SmithToolCallGuard } from "../../lib/types";
+
+function guardRiskColor(risk: SmithToolCallGuard["risk"]): string {
+  switch (risk) {
+    case "high":
+      return "var(--crit)";
+    case "medium":
+      return "var(--warn)";
+    case "low":
+      return "var(--cool)";
+    default:
+      return "var(--text-mute)";
+  }
+}
+
+// GuardChips renders metadata-only screening/redaction findings for one tool
+// call: merged risk, redaction marker, and flags. The title carries the
+// framework's annotations (never raw content).
+function GuardChips({ guard }: { guard: SmithToolCallGuard }) {
+  const { t } = useTranslation("common");
+  const riskColor = guardRiskColor(guard.risk);
+  const title = [
+    ...(guard.annotations ?? []),
+    guard.latency_ms ? t("guard_chip.latency", { ms: guard.latency_ms }) : "",
+  ].filter(Boolean).join(" · ");
+  return (
+    <span className="smith-guard-chips" title={title || undefined}>
+      <span
+        className="chip"
+        style={{
+          fontSize: 9,
+          color: riskColor,
+          borderColor: `color-mix(in srgb, ${riskColor} 40%, var(--border))`,
+        }}
+      >
+        {t("guard_chip.risk", { risk: t(`guard_chip.risk_${guard.risk}`, { defaultValue: guard.risk }) })}
+      </span>
+      {guard.redacted && (
+        <span
+          className="chip"
+          style={{
+            fontSize: 9,
+            color: "var(--warn)",
+            borderColor: "color-mix(in srgb, var(--warn) 40%, var(--border))",
+          }}
+        >
+          {t("guard_chip.redacted")}
+        </span>
+      )}
+      {(guard.flags ?? []).map((flag) => (
+        <span key={flag} className="chip smith-guard-flag">
+          {t(`guard_chip.flag_${flag}`, { defaultValue: flag.replace(/_/g, " ") })}
+        </span>
+      ))}
+    </span>
+  );
+}
 
 // ToolCallCard — P7 (docs/v5-smith.md §9). Renders one persisted tool_call
 // message's round of activity: a chip per call (name/ok-or-error/duration),
@@ -28,6 +84,7 @@ export function ToolCallCard({ evidence }: { evidence: SmithToolCallEvidence }) 
             </span>
             <code style={{ fontSize: 11 }}>{c.name}</code>
             <span style={{ color: "var(--text-mute)", fontSize: 10.5 }}>{c.duration_ms}ms</span>
+            {c.guard && <GuardChips guard={c.guard} />}
             <span style={{ color: "var(--text-mute)", fontSize: 10.5, flex: 1 }}>{c.error ?? c.summary}</span>
           </div>
         ))}

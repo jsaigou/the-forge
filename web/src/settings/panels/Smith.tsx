@@ -675,6 +675,9 @@ function RetentionCard({ canAdmin }: { canAdmin: boolean }) {
         <div className="sm-note-tight">
           {t("smith.retention.description")}
         </div>
+        <div className="sm-note-tight">
+          {t("smith.retention.guard_note")}
+        </div>
         <div className="sm-note-mb-lg">
           {status.data?.retention.last_run_at ? (
             t("smith.retention.last_run", {

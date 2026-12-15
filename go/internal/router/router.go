@@ -130,6 +130,23 @@ type Server struct {
 	// SLOT_ERROR_STORM when a threshold is crossed.
 	slotErrors   map[int]*slotErrorWindow
 	slotErrorsMu sync.Mutex
+
+	passiveHealthOnce sync.Once
+	passiveHealth     *passiveHealth
+}
+
+func (s *Server) healthTracker() *passiveHealth {
+	s.passiveHealthOnce.Do(func() {
+		s.passiveHealth = newPassiveHealth()
+	})
+	return s.passiveHealth
+}
+
+func backendHealthKey(b *Backend) string {
+	if b == nil || b.Kind != "remote" {
+		return ""
+	}
+	return "remote|" + b.Credential + "|" + b.BaseURL
 }
 
 // slotErrorWindow is a sliding window of recent failure timestamps for one

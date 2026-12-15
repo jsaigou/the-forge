@@ -496,6 +496,27 @@
     "ok": "ok",
     "error": "error"
   },
+  "guard_chip": {
+    "risk": "guard: {{risk}}",
+    "risk_none": "none",
+    "risk_low": "low",
+    "risk_medium": "medium",
+    "risk_high": "high",
+    "redacted": "redacted",
+    "latency": "screened in {{ms}}ms",
+    "flag_prompt_injection": "prompt injection",
+    "flag_role_injection": "role injection",
+    "flag_instruction_override": "instruction override",
+    "flag_meta_injection": "meta injection",
+    "flag_camouflaged_injection": "camouflaged injection",
+    "flag_credential_leak": "credential leak",
+    "flag_script_data_uri": "script data URI",
+    "flag_hex_shellcode": "hex shellcode",
+    "flag_cloud_metadata_access": "cloud metadata access",
+    "flag_url_credential_param": "URL credential param",
+    "flag_private_ip": "private IP",
+    "flag_sensitive_path": "sensitive path"
+  },
   "self_context_chip": {
     "brain_local": "brain: {{model}} on this box",
     "brain_remote": "brain: {{model}} · remote",

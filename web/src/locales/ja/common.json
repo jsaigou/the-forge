@@ -493,6 +493,27 @@
     "ok": "正常",
     "error": "エラー"
   },
+  "guard_chip": {
+    "risk": "ガード: {{risk}}",
+    "risk_none": "なし",
+    "risk_low": "低",
+    "risk_medium": "中",
+    "risk_high": "高",
+    "redacted": "秘匿済み",
+    "latency": "{{ms}}msで検査",
+    "flag_prompt_injection": "プロンプト注入",
+    "flag_role_injection": "ロール注入",
+    "flag_instruction_override": "指示の上書き",
+    "flag_meta_injection": "メタ注入",
+    "flag_camouflaged_injection": "隠蔽された注入",
+    "flag_credential_leak": "認証情報の漏洩",
+    "flag_script_data_uri": "スクリプトdata URI",
+    "flag_hex_shellcode": "16進シェルコード",
+    "flag_cloud_metadata_access": "クラウドメタデータアクセス",
+    "flag_url_credential_param": "URL認証情報パラメータ",
+    "flag_private_ip": "プライベートIP",
+    "flag_sensitive_path": "機密パス"
+  },
   "self_context_chip": {
     "brain_local": "ブレイン: {{model}}(この筐体上)",
     "brain_remote": "ブレイン: {{model}} · リモート",
