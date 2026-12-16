@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -157,5 +158,52 @@ func TestPool_PooledCatalogConfigReleasesItsLeaseWhenTheRequestFinishes(t *testi
 	}
 	if held, acquired, released, _, _ := pool.snapshot(); held != 0 || acquired != 1 || released != 1 {
 		t.Errorf("held=%d acquired=%d released=%d, want 0, 1, 1", held, acquired, released)
+	}
+}
+
+// A reader-shaped pooled catalog config request canceled by the client mid-stream releases its lease and releases the slot for other work.
+func TestPool_PooledCatalogConfigReleasesLeaseWhenClientDisconnects(t *testing.T) {
+	e := newD1Env(t)
+	started, unblock := make(chan struct{}), make(chan struct{})
+	member := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		if fl, ok := w.(http.Flusher); ok {
+			_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n\n"))
+			fl.Flush()
+		}
+		close(started)
+		select {
+		case <-r.Context().Done():
+		case <-unblock:
+		}
+	}))
+	t.Cleanup(func() { close(unblock); member.Close() })
+	port := portFromURL(t, member.URL)
+	e.srv.deps.Catalog.(*fakeCatalog).setProbe(port, SlotProbe{Healthy: true, ModelPath: "/m.gguf"})
+	pool := &fakePool{configs: map[string]int{"chat-test": port}, leases: true}
+	e.srv.deps.Specialists = pool
+
+	ctx, cancel := context.WithCancel(context.Background())
+	req := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(`{"model":"chat-test","stream":true,"messages":[{"role":"user","content":"hi"}]}`)).WithContext(ctx)
+	req.RemoteAddr = "100.64.0.1:1234"
+	rr := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() { e.srv.Handler().ServeHTTP(rr, req); close(done) }()
+	<-started
+	if held, _, _, _, _ := pool.snapshot(); held != 1 {
+		t.Fatalf("held = %d while client is connected, want 1", held)
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("request did not return after client cancel")
+	}
+	if held, acquired, released, _, _ := pool.snapshot(); held != 0 || acquired != 1 || released != 1 {
+		t.Errorf("after cancel: held=%d acquired=%d released=%d, want 0, 1, 1", held, acquired, released)
+	}
+	if e.calls() != 0 || atomic.LoadInt32(e.loads) != 0 {
+		t.Errorf("canceled pooled request fell through to LLM slot or scheduler (calls=%d loads=%d)", e.calls(), atomic.LoadInt32(e.loads))
 	}
 }

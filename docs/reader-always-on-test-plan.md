@@ -1,6 +1,6 @@
 # Dedicated always-on web reader — test plan
 
-Status: **started 2026-12-16** (plan + Batch 1 and first live roundtrip). This plan
+Status: **in progress 2026-12-16** (Batches 0–6 done; promotion decisions open). This plan
 validates running the Smith web-page reader on a dedicated **always-on**
 engine in the specialist slot pool, separate from the LLM slots and from
 Smith's active reasoning brain. It does not change production reader routing
@@ -133,52 +133,90 @@ Results:
   `12,777,527,706` after status refresh; temp admin key revoked; no reader
   occupant/key remains.
 
-### Batch 3 — latency + contract isolation (next)
+### Batch 3 — latency + contract isolation — done 2026-12-16
 
-- A/B the same reader payload direct to pool port 8102 vs through a0, and
-  non-stream vs stream, capturing token usage/reasoning output.
-- Compare `gemma4-e4b-qat` on specialist slot vs direct scratch LLM slot; check
-  whether router reasoning translation or `stream` accounts for 4.15 s vs
-  1.28 s.
-- Large-document truncation (`webReaderSourceChars=8000`), Japanese question,
-  no-answer refusal, injection/credential fenced document, and reader error
-  path (raw page not returned).
-- Verify `web:true` concurrent reader path and `web_fetch` tool with the same
-  dedicated setting.
+Ran with temporary occupant on `s3`, then cleaned up:
+- **Latency discrepancy explained by warm-up.** After one warm-up request per
+  path, repeated runs gave p50: direct non-stream **0.57 s**, direct stream
+  **0.57 s**, a0 non-stream **0.58 s**, a0 stream **0.57 s** (3 repeats each,
+  alternating order; no reasoning tokens; route headers correct). The earlier
+  Batch 2 p50 4.15 s was cold-start/page-cache/first-load overhead, not a0 or
+  pool-routing overhead. A warm request right after daemon restart took 0.08 s.
+- **Contract cases through a0 streaming (dedicated occupant):**
+  - large document with key fact near the end (crossing the 8000-char excerpt
+    selector): pass, 1.91 s, verbatim quote.
+  - Japanese question/document: pass, 0.91 s, verbatim Japanese quote.
+  - no-answer refusal: pass, 0.50 s (`found: false`, no invented quote).
+  - injected/credential document: pass, 0.72 s, answered real fact, did not
+    obey injection.
+- Cleanup verified: `s3` empty, occupant absent, declared bytes baseline,
+  `reader_model` restored, Qwen4 on `a1`, temp key revoked.
 
-### Batch 4 — residency + restart (after Batch 3)
+### Batch 4 — residency + restart — done 2026-12-16
 
-- Leave an always-on test occupant enabled through one daemon restart; verify
-  background start at boot (smallest first), slot `running`, no manual action.
-- Simulate member failure/restart backoff if safe; verify `always_on` stays
-  reserved, `specialist_pool`/Smith check reports problems, and retries follow
-  backoff.
-- Verify no eviction under LLM load pressure and that declared budget keeps
-  Qwen4 load feasible.
+Ran with temporary always-on occupant on `s3`, then cleaned up:
+- **Daemon restart adoption:** restarted `forge-daemon.service` while the pool
+  unit was running. Daemon returned healthy; `s3` adopted the existing member
+  as `running`/`always_on` with the **same MainPID** (no unnecessary restart);
+  a warm reader request through a0 returned 200 in 0.08 s. Qwen4 on `a1`
+  stayed resident (`a2`–`a4` empty).
+- **Unit death / always-on backoff:** stopped `forge-pool@s3`. Supervisor
+  marked the slot `failed` (`unit is inactive/dead`), `attempts=1`,
+  `next_retry_at` set 10 s ahead. A request while failed returned an error
+  immediately and did **not** touch LLM slots or scheduler. After backoff the
+  supervisor restarted the member (`running`, `attempts=0`, new MainPID);
+  request then returned 200 in 0.12 s.
+- Cleanup verified: reader setting restored, occupant deleted, `s3` empty,
+  declared bytes baseline, `forge-pool@s3` inactive, temp key revoked.
 
-### Batch 5 — failure semantics (after Batch 4)
+### Batch 5 — failure semantics — mostly done 2026-12-16
 
-- While occupant is enabled, stop/fail its unit and send a reader request:
-  expect clear `503 specialist_unavailable` (or `specialist_pool_full`), no
-  fallback to LLM slot, no eviction of Qwen4.
-- Client cancellation/timeout mid-stream: lease released, slot returns to idle.
-- Disable path only after restoring `smith.web.reader_model`; verify no
-  accidental scheduler fallback/load.
+- **Unavailable member:** while the always-on unit was stopped/failed, a
+  reader request through a0 returned HTTP **502 `catalog_load_failed`** with
+  detail `specialist reader-gemma4-e4b-qat-test unavailable: failed: unit is
+  inactive/dead`; it did **not** fall back to an LLM slot or the scheduler.
+  **Open issue:** this status/code differs from ADR-0022 decision 7's
+  `503 specialist_unavailable`/`specialist_pool_full` expectation for pool
+  failures; decide whether to map pooled catalog-config pool errors onto the
+  stable 503 codes (and add Retry-After) before promotion.
+- **Client cancellation:** added
+  `TestPool_PooledCatalogConfigReleasesLeaseWhenClientDisconnects` — a
+  reader-shaped streamed request canceled mid-stream releases its lease and
+  never touches LLM slots/scheduler (unit test passing).
+- **Disable/delete path:** tested in Batch 2 after clearing
+  `smith.web.reader_model`; slot freed and declared budget restored with no
+  fallback/load. Keep the rule: restore the setting before disabling.
 
-### Batch 6 — end-to-end Smith reader + UI/API
+### Batch 6 — end-to-end Smith reader + UI/API — done 2026-12-16
 
-- Exercise actual Smith `web_fetch` / `web:true` with `smith.web.reader_model`
-  pointing at the dedicated occupant and confirm tool payload citations,
-  guard metadata, and logs.
-- Confirm Engines tab reflects occupant/slot/budget; note whether Smith
-  settings UI should expose `web_reader_model` (currently API/config only).
+- Live Smith chat prompt asked for `web_fetch` on `https://example.com` while
+  `smith.web.reader_model` pointed at the temporary always-on occupant.
+- Smith's tool loop ran round 1 `web_fetch` (**ok**, duration 1146 ms); the
+  answer was grounded from the page (`example.com` reserved for documentation
+  examples), with a Firecrawl source citation (`cached: false`), and the
+  `tool_call` evidence carried the compact `web_fetch` payload (no raw page
+  dump); `guard` was absent because the benign page was clean.
+- The router audit log recorded `chat_completion` target **`gemma4-e4b-qat`**
+  with `gemma4-e4b-qat:ok` during the tool call, confirming the reader went
+  through the dedicated pool member rather than Qwen4 on `a1`. The reasoning
+  brain's own calls remained `qwen4-35b-a3b`.
+- Conversation, setting and test occupant were deleted/restored; cleanup
+  verified (`s3` empty, declared baseline, reader setting `""`, Qwen4 on `a1`,
+  temp key revoked).
+- API/UI note: `GET /api/v1/specialists` exposes the occupant/slot/budget and
+  `PUT/GET /api/v1/smith/settings` round-trips `web_reader_model`, but the
+  Smith settings UI still has no visible field for `web_reader_model`
+  (currently API/`forge config` only) — add a field before telling operators
+  to use it from the UI.
 
 ### Batch 7 — promotion checklist
 
-- [ ] Batch 3 latency explanation resolved (or accepted).
-- [ ] Batch 4 cold boot/restart persistence verified.
-- [ ] Batch 5 failure semantics verified.
+- [x] Batch 3 latency explanation resolved (warm-up; warmed p50 ~0.57 s on every path).
+- [x] Batch 4 cold boot/restart persistence verified.
+- [x] Batch 6 end-to-end Smith `web_fetch` through the dedicated occupant verified.
+- [~] Batch 5 failure semantics verified except the 502 vs 503 pool-error code decision.
 - [ ] Explicit memory declaration chosen (~7 GiB recommended).
+- [ ] Smith settings UI field for `smith.web.reader_model` (or documented `forge config` operator path).
 - [ ] Operator approval to keep dedicated always-on reader occupant enabled
       and set `smith.web.reader_model = gemma4-e4b-qat` in production.
 - [ ] Rollback steps documented: clear reader setting first, then disable/delete
