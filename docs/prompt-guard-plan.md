@@ -87,6 +87,10 @@ is changed; LibreChat/OpenCode remain compatible.
   separate model would load on demand / need a declared always-on occupant;
   `gemma4-e4b-qat` is the recommended small reader candidate if a dedicated
   occupant is later approved. Scratch slot a3 was unloaded and restored.
+  **2026-12-17 follow-up:** `lfm3-1-7b` live temp test: load 2.6 s, actual
+  GTT delta 4.81 GiB (~5.16 GB), warm p50 0.24 s, decode 142 tok/s, accuracy
+  9/9 substance / 8/9 strict verbatim quote (Japanese quote one-word drift).
+  Its stale 14.8 GB refusal was whole-host profile inflation (see test plan).
   Dedicated always-on reader tests and plan: `docs/reader-always-on-test-plan.md`
   (Batches 0–2 done 2026-12-16).
 - [x] Reader `web_fetch(url, question)` extraction call (separate no-tools

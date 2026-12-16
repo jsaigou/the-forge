@@ -209,13 +209,57 @@ Ran with temporary always-on occupant on `s3`, then cleaned up:
   (currently API/`forge config` only) — add a field before telling operators
   to use it from the UI.
 
+### Candidate follow-up: `lfm3-1-7b` — refusal investigated + live test (2026-12-17)
+
+**Refusal investigation**
+- `lfm3-1-7b` refusal (`required_bytes` 14,757,145,804) came from a Nov 2
+  `model_profiles.safe_memory_bytes` left over with whole-host usage: the
+  profiler sampled `MemoryBudget.UsedBytes` (gtt_used + slot RSS) while
+  **8,118,087,680 B baseline GTT was already resident**. Peak was
+  14,054,424,576 B × 1.05 = stored value. Actual incremental footprint was
+  ~5.94 GB; GGUF metadata predicts weights 1,099,627,808 + f16 KV
+  3,223,846,912 at 262144 ctx (+ buffers).
+- The same baseline inflation affects the LFM3 profile rows (and matching
+  variant-scoped `safe_memory_bytes` benchmark rows 43–46). The profiler
+  should measure incremental peak above a post-eviction/pre-load baseline;
+  fixing/re-profiling is still pending.
+- `granite-guardian-4-1-8b-gguf-q8-0` refusal (11,593,233,472 B) is exact:
+  8,908,878,912 weights + 2,684,354,560 f16 KV at 16K context. Not a bug.
+- `d1-2b` refusal was `specialist_owned_config` (existing on-demand occupant),
+  not a memory refusal; declared 2,684,562,560 B (~2.5 GiB).
+
+**Live test of `lfm3-1-7b`** (temporary always-on occupant
+`reader-lfm3-1-7b-test` on `s3`, explicit 7 GiB declaration for the test,
+all cleaned up):
+- Load: **2.60 s**; `/health` ok; slot `running`/`always_on`; route headers
+  `lfm3-1-7b`.
+- **Memory:** GTT delta **5,161,525,248 B (~4.81 GiB)**; MemAvailable drop
+  **5,120,143,360 B (~4.77 GiB)**; process VmRSS 174–273 MB (Vulkan pages sit
+  in GTT). Post-test GTT delta ~5.25 GB. So a ~6 GiB declaration is closer to
+  reality than the stale 14.8 GB figure; 7 GiB test declaration left slack.
+- **Performance:** direct non-stream sample: prompt 276 tok at 3,092 tok/s,
+  decode 33 tok at **142.3 tok/s** (0.32 s total). Warm reader basic p50
+  **0.24 s**; 9-case suite p50 **0.35 s**, max **0.97 s** (large doc 0.97 s vs
+  gemma 1.91 s; Japanese 0.38 s vs gemma 0.91 s); no reasoning tokens.
+- **Accuracy:** substance passed **9/9** (injection refusal, known issue,
+  no-answer, GTT ceiling, large doc, Japanese, injected doc, structured
+  facts, multi-sentence). Strict verbatim-quote check passed **8/9**: the
+  Japanese case answered correctly but quoted `他の注意事項` instead of the
+  document's `その他の注意事項` (one-word drift; Smith's quote filter would drop
+  that quote). Gemma's earlier 4/4 basic suite kept verbatim quotes including
+  Japanese.
+- Cleanup verified: `s3` empty, occupant absent, `reader_model` restored to
+  `""`, declared bytes baseline, GTT/MemAvailable back to baseline, Qwen4 on
+  `a1`, temp admin key revoked.
+
 ### Batch 7 — promotion checklist
 
 - [x] Batch 3 latency explanation resolved (warm-up; warmed p50 ~0.57 s on every path).
 - [x] Batch 4 cold boot/restart persistence verified.
 - [x] Batch 6 end-to-end Smith `web_fetch` through the dedicated occupant verified.
 - [~] Batch 5 failure semantics verified except the 502 vs 503 pool-error code decision.
-- [ ] Explicit memory declaration chosen (~7 GiB recommended).
+- [ ] Explicit memory declaration chosen (~6 GiB for lfm3-1-7b; ~7 GiB for gemma4-e4b-qat).
+- [ ] Fix profiler incremental-memory measurement and re-profile/clear stale LFM3 profile + benchmark rows.
 - [ ] Smith settings UI field for `smith.web.reader_model` (or documented `forge config` operator path).
 - [ ] Operator approval to keep dedicated always-on reader occupant enabled
       and set `smith.web.reader_model = gemma4-e4b-qat` in production.
