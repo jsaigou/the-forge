@@ -251,3 +251,54 @@ func TestCatalogConfig_FitGateUsesTheCatalogEstimateWhenUnregistered(t *testing.
 		t.Error("a load that does not fit was started")
 	}
 }
+
+// The dedicated always-on reader shape: a chat-only catalog config hosted in the pool as an always-on member with no
+// function. It resolves by config name from its reserved home slot, holds a lease for the request, is never reclaimed,
+// and its declared peak is counted in the host-memory partition.
+func TestCatalogConfig_AlwaysOnReaderOccupantStaysHomeAndDeclaresMemory(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	e.cat.specs["gemma4-e4b-qat"] = d1Spec()
+	e.cat.est["gemma4-e4b-qat"] = 5154941280
+	if _, err := e.sp.CreateOccupant(ctx, store.Occupant{
+		Name: "gemma4-e4b-qat", Kind: KindCatalogConfig, Policy: store.PolicyAlwaysOn, HomeSlot: "s2",
+		Enabled: true, Functions: []string{}, MemoryBytes: 5154941280,
+		Params: map[string]string{"config": "gemma4-e4b-qat"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	e.health(8101, true)
+	if _, err := e.m.Ensure(ctx, "gemma4-e4b-qat"); err != nil {
+		t.Fatalf("Ensure always-on reader: %v", err)
+	}
+	st := state(t, e, "s2")
+	if st.State != StateRunning || st.Occupant != "gemma4-e4b-qat" || st.Policy != store.PolicyAlwaysOn {
+		t.Fatalf("reader slot = %+v, want running always-on in its home slot s2", st)
+	}
+	tg, err := e.m.ResolveConfig(ctx, "gemma4-e4b-qat")
+	if err != nil || tg.Slot != "s2" || tg.Occupant != "gemma4-e4b-qat" {
+		t.Fatalf("ResolveConfig = %+v, %v", tg, err)
+	}
+	if got := state(t, e, "s2").Leases; got != 1 {
+		t.Fatalf("leases while reader request is open = %d, want 1", got)
+	}
+	tg.Finish()
+	if got := state(t, e, "s2").Leases; got != 0 {
+		t.Fatalf("leases after request finished = %d, want 0", got)
+	}
+	// Always-on is never an auto-unload or reclaim candidate.
+	e.advance(2 * time.Hour)
+	e.m.Tick(ctx)
+	if st := state(t, e, "s2"); st.State != StateRunning {
+		t.Fatalf("always-on reader unloaded after idle: %+v", st)
+	}
+	if got := e.m.Reclaimable(ctx); len(got) != 0 {
+		t.Fatalf("Reclaimable = %v, want none (always-on is never reclaimable)", got)
+	}
+	if got := e.m.DeclaredBytes(); got != 5154941280 {
+		t.Fatalf("DeclaredBytes = %d, want 5154941280", got)
+	}
+	if probs := e.m.AlwaysOnProblems(ctx); len(probs) != 0 {
+		t.Fatalf("AlwaysOnProblems = %+v, want none", probs)
+	}
+}

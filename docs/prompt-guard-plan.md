@@ -87,6 +87,8 @@ is changed; LibreChat/OpenCode remain compatible.
   separate model would load on demand / need a declared always-on occupant;
   `gemma4-e4b-qat` is the recommended small reader candidate if a dedicated
   occupant is later approved. Scratch slot a3 was unloaded and restored.
+  Dedicated always-on reader tests and plan: `docs/reader-always-on-test-plan.md`
+  (Batches 0–2 done 2026-12-16).
 - [x] Reader `web_fetch(url, question)` extraction call (separate no-tools
   call), bounded source/answer/quotes, citations; `web:true` uses same path.
   Reader model setting `smith.web.reader_model` exposed in Smith settings API

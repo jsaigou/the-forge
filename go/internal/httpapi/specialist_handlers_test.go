@@ -354,6 +354,26 @@ func TestSpecialistAPI_CatalogConfigOccupant(t *testing.T) {
 	}
 }
 
+// A chat-only catalog model (a dedicated reader or similar) has no named function; registering it with an empty
+// functions list and switching it to Always on picks the first free dedicated slot and loads it there.
+func TestSpecialistAPI_AlwaysOnCatalogConfigWithoutFunction(t *testing.T) {
+	s, pool := newSpecialistServer(t, authz.RoleAdmin)
+	good := specialist.LaunchSpec{Bin: "/opt/forge/llama.cpp-upstream-plain/build-vulkan-plain/bin/llama-server", Model: "/opt/forge/models/gemma.gguf", Alias: "gemma4-e4b-qat", Backend: "vulkan", Ctx: 131072}
+	s.deps.SpecialistCatalog = fakeSpecialistCatalog{specs: map[string]specialist.LaunchSpec{"gemma4-e4b-qat": good}}
+	body := `{"name":"gemma4-e4b-qat","kind":"catalog-config","functions":[],"policy":"on_demand","enabled":true,"params":{"config":"gemma4-e4b-qat"}}`
+	code, out, _ := spCall(t, s, "POST", "/api/v1/specialists/occupants", body)
+	if code != 201 || out["name"] != "gemma4-e4b-qat" || out["memory_bytes"].(float64) != float64(7<<30) {
+		t.Fatalf("create: %d %v", code, out)
+	}
+	code, out, _ = spCall(t, s, "POST", "/api/v1/specialists/occupants/gemma4-e4b-qat/behavior", `{"behavior":"always_on"}`)
+	if code != 200 || out["policy"] != "always_on" || out["home_slot"] != "s1" || out["enabled"] != true {
+		t.Fatalf("always on: %d %v", code, out)
+	}
+	if len(pool.loaded) != 1 || pool.loaded[0] != "gemma4-e4b-qat@s1" {
+		t.Fatalf("loaded = %v, want gemma4-e4b-qat@s1", pool.loaded)
+	}
+}
+
 func TestSpecialistAPI_Behavior(t *testing.T) {
 	s, pool := newSpecialistServer(t, authz.RoleAdmin)
 	if code, out, _ := spCall(t, s, "POST", "/api/v1/specialists/occupants", asrBody); code != 201 {

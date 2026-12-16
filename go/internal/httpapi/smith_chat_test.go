@@ -169,7 +169,7 @@ func TestSmithSettingsGetPut(t *testing.T) {
 	}
 
 	w = do(t, s, authedRequest("PUT", "/api/v1/smith/settings",
-		bytes.NewBufferString(`{"model":"ornith-35b","handoff_offerings":[3,7],"brain_chain":["gemma4-e4b-qat","qwen38-27b"],"build_refresh_watchlist":["CVE","breaking"],"comfyui_keep_files":["/models/checkpoints/keep-me.safetensors"],"schedule":{"quick":"30m","deep":"12h","enabled":true},"thresholds":{"gtt_warn_pct":80,"gtt_crit_pct":90,"disk_warn_pct":80,"disk_crit_pct":90,"device_lost_window_minutes":20,"build_refresh_behind_n":250}}`)))
+		bytes.NewBufferString(`{"model":"ornith-35b","web_reader_model":"  gemma4-e4b-qat  ","handoff_offerings":[3,7],"brain_chain":["gemma4-e4b-qat","qwen38-27b"],"build_refresh_watchlist":["CVE","breaking"],"comfyui_keep_files":["/models/checkpoints/keep-me.safetensors"],"schedule":{"quick":"30m","deep":"12h","enabled":true},"thresholds":{"gtt_warn_pct":80,"gtt_crit_pct":90,"disk_warn_pct":80,"disk_crit_pct":90,"device_lost_window_minutes":20,"build_refresh_behind_n":250}}`)))
 	if w.Code != 200 {
 		t.Fatalf("put = %d, want 200; body=%s", w.Code, w.Body.String())
 	}
@@ -177,6 +177,9 @@ func TestSmithSettingsGetPut(t *testing.T) {
 	decodeJSON(t, w.Body, &updated)
 	if updated.Model != "ornith-35b" {
 		t.Errorf("model = %q, want ornith-35b", updated.Model)
+	}
+	if updated.WebReaderModel != "gemma4-e4b-qat" {
+		t.Errorf("web_reader_model = %q, want trimmed gemma4-e4b-qat", updated.WebReaderModel)
 	}
 	if len(updated.HandoffOfferings) != 2 || updated.HandoffOfferings[0] != 3 {
 		t.Errorf("handoff_offerings = %v, want [3 7]", updated.HandoffOfferings)
@@ -211,6 +214,9 @@ func TestSmithSettingsGetPut(t *testing.T) {
 	decodeJSON(t, w.Body, &reread)
 	if reread.Model != "ornith-35b" {
 		t.Errorf("reread model = %q, want ornith-35b", reread.Model)
+	}
+	if reread.WebReaderModel != "gemma4-e4b-qat" {
+		t.Errorf("reread web_reader_model = %q, want gemma4-e4b-qat", reread.WebReaderModel)
 	}
 
 	// Validation: a bad schedule duration rejects the whole request (nothing

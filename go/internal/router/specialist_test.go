@@ -301,3 +301,57 @@ func TestPool_PooledCatalogConfigReportsThePoolsReason(t *testing.T) {
 		t.Error("a pool refusal fell through to an LLM slot")
 	}
 }
+
+// A reader-shaped streaming chat request to a pooled catalog config: it goes to the pool member (never an LLM slot or the
+// scheduler), streams SSE back, holds the lease while the stream is open, and releases it when the stream finishes.
+func TestPool_PooledCatalogConfigStreamingChatHoldsAndReleasesLease(t *testing.T) {
+	e := newD1Env(t)
+	var pool *fakePool
+	var heldDuring atomic.Int32
+	member := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/chat/completions" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		h, _, _, _, _ := pool.snapshot()
+		heldDuring.Store(int32(h))
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		fl, _ := w.(http.Flusher)
+		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"pool-reader-ok\"}}]}\n\n"))
+		if fl != nil {
+			fl.Flush()
+		}
+		time.Sleep(30 * time.Millisecond)
+		_, _ = w.Write([]byte("data: [DONE]\n\n"))
+	}))
+	t.Cleanup(member.Close)
+	port := portFromURL(t, member.URL)
+	e.srv.deps.Catalog.(*fakeCatalog).setProbe(port, SlotProbe{Healthy: true, ModelPath: "/m.gguf"})
+	pool = &fakePool{configs: map[string]int{"chat-test": port}, leases: true}
+	e.srv.deps.Specialists = pool
+
+	body := `{"model":"chat-test","stream":true,"max_tokens":400,"reasoning_effort":"none","messages":[{"role":"system","content":"reader"},{"role":"user","content":"hi"}]}`
+	rec := e.post("/v1/chat/completions", body)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("pooled chat: %d %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "pool-reader-ok") || !strings.Contains(rec.Body.String(), "data: [DONE]") {
+		t.Errorf("streamed body = %q", rec.Body.String())
+	}
+	if got := rec.Header().Get("X-Forge-Route-Requested"); got != "chat-test" {
+		t.Errorf("requested route header = %q, want chat-test", got)
+	}
+	if got := rec.Header().Get("X-Forge-Route-Served"); got != "chat-test" {
+		t.Errorf("served route header = %q, want chat-test", got)
+	}
+	if heldDuring.Load() != 1 {
+		t.Errorf("leases held while member answered = %d, want 1", heldDuring.Load())
+	}
+	if held, acquired, released, _, _ := pool.snapshot(); held != 0 || acquired != 1 || released != 1 {
+		t.Errorf("held=%d acquired=%d released=%d, want 0, 1, 1", held, acquired, released)
+	}
+	if e.calls() != 0 || atomic.LoadInt32(e.loads) != 0 {
+		t.Errorf("pooled streaming chat fell through to LLM slot or scheduler (calls=%d loads=%d)", e.calls(), atomic.LoadInt32(e.loads))
+	}
+}

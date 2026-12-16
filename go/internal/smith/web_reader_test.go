@@ -65,6 +65,37 @@ func TestReadWebPage_FencedNoToolsAndQuoteGrounding(t *testing.T) {
 	}
 }
 
+func TestWebReaderModelPrefersDedicatedSettingOverBrain(t *testing.T) {
+	answer := `{"found":true,"answer":"Port 8080.","quotes":[{"text":"The server listens on port 8080."}]}`
+	ts, rec := fakeA0Rounds(t, [][]string{contentFrames(answer)})
+	defer ts.Close()
+
+	db := openDB(t)
+	setSetting(t, db, SettingModel, `"brain-fallback-model"`)
+	s := New(Deps{Store: db, Settings: db.Settings(), Cfg: cfgFor(portOf(t, ts.URL))})
+	if got := s.WebReaderModel(context.Background()); got != "brain-fallback-model" {
+		t.Fatalf("unset reader model = %q, want active brain fallback", got)
+	}
+
+	setSetting(t, db, SettingWebReaderModel, `"  gemma4-e4b-qat  "`)
+	if got := s.WebReaderModelSetting(context.Background()); got != "gemma4-e4b-qat" {
+		t.Fatalf("reader setting = %q, want trimmed dedicated model", got)
+	}
+	if got := s.WebReaderModel(context.Background()); got != "gemma4-e4b-qat" {
+		t.Fatalf("reader model = %q, want dedicated setting over brain", got)
+	}
+
+	doc := &web.Document{Provider: "direct", URL: "https://docs.example/port", Title: "Port",
+		Text: "The server listens on port 8080.", FetchedAt: time.Unix(1000, 0)}
+	if _, err := s.readWebPage(context.Background(), doc, "What port?"); err != nil {
+		t.Fatalf("readWebPage: %v", err)
+	}
+	reqs := rec.all()
+	if len(reqs) != 1 || reqs[0]["model"] != "gemma4-e4b-qat" {
+		t.Fatalf("reader request model = %v (requests %d), want gemma4-e4b-qat", reqs, len(reqs))
+	}
+}
+
 func TestWebFetchTool_UsesReaderPayload(t *testing.T) {
 	w := &recordingWeb{
 		results: []web.Result{{Title: "ROCm", URL: "https://docs.example/rocm"}},
