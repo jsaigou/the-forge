@@ -332,6 +332,29 @@ Both await operator choice before promotion.
   `/var/lib/forge/forge.db.bak-20261217-205721` and
   `/opt/forge/forge.bak-20261217-205721-before-reader-ui-pool503`.
 
+### Engine note — Radiance LFM3 path exists, reader stays on llama.cpp (2026-12-17)
+
+- **Current reader engine:** llama.cpp upstream **b12922** (`94f17f6`, 2026-12-02), Vulkan build 31,
+  `LFM3-1.7B-Q4_K_M.gguf` (1,099,627,808 B), n_ctx 262144, `--flash-attn on --threads 16 --parallel 1`.
+- **Radiance alternative:** Radiance **2.1.0+** (and the fork's 2.x branches `port-s5-import` /
+  `radiance-2x-241`) includes `arch/lfm3_bf16` and `data/recipes/lfm3-1.7b-iq8r.recipe` for **text
+  LFM3-1.7B** only (one rank; media/encoder/draft refused; not a path for VL/Omni/Audio/d1). ForgeHost's
+  installed 2.x builds **28** (`/opt/radiance/upstream-2x-f1113ee9/build`), **29**
+  (`/opt/radiance/strix-halo-2x-r1/build`) and **33** (`/opt/radiance/qwen4-2x-int/build`) already ship
+  `radiance_home/architectures/lfm3_bf16.so`; the 1.x builds do not. Build tooling is `docker/build.sh`
+  in the fork (Forge's `installer/radiance.sh` pins `strix-halo-2x-r1`).
+- **Plan-only check (2026-12-17, build 33, header-only stand-in, no weights downloaded/served):** accepts
+  public ungated `LiquidAI/LFM3-1.7B` (single 3,457,635,448 B `model.safetensors`) with the recipe:
+  arch `lfm3`, 286 tensors / 263 weights (118 quantised, 145 kept), **about 2.45 GiB would be written**
+  (fork docs: IQ8R 2.5 GiB/2.6 GB vs bf16 3.8 GiB/4.1 GB). Recipe lives at
+  `~/radiance-test/port/ws-int/data/recipes/lfm3-1.7b-iq8r.recipe` on ForgeHost.
+- **Not built, loaded or benchmarked.** No Radiance LFM3 timing/quality exists. The IQ8R container is
+  ~2.4x the weight bytes of our 1.1 GB Q4_K_M GGUF, so no decode gain is expected on this APU; prefill
+  might benefit, but only an A/B on a scratch slot (same 21-case suite + timings + memory, not production
+  `s3`) can decide. The reader remains on llama.cpp (smaller, faster, tested); local
+  `/home/testuser/Documents/repo/radiance-fork` is on the 1.17 `upstream-picks` branch and lacks the plugin
+  files — use `port-s5-import` or `radiance-2x-241`.
+
 ### Batch 7 — promotion checklist
 
 - [x] Batch 3 latency explanation resolved (warm-up; warmed p50 ~0.57 s on every path).
