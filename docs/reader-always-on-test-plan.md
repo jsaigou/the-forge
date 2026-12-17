@@ -354,12 +354,33 @@ Both await operator choice before promotion.
   Local `/home/testuser/Documents/repo/radiance-fork` is on the 1.17 `upstream-picks` branch and lacks the
   plugin files — use `port-s5-import` or `radiance-2x-241` if ever revisited.
 
+### Benchmark script — repo tool (2026-12-17)
+
+The expanded 21-case reader benchmark is now maintained in
+`scripts/reader-eval/reader_eval.py` (+ `README.md`, unit tests in
+`test_reader_eval.py`), standard library only. It sends the same Smith reader
+prompt, nonce fence, `temperature: 0`, `reasoning_effort: "none"` and
+`max_tokens: 400`, scores substance/raw JSON/strict verbatim quotes, and
+optionally runs 3 concurrent + 20 sustained requests. Run against either a
+model port or a0:
+
+```bash
+python3 scripts/reader-eval/reader_eval.py --base-url http://127.0.0.1:8102 --model lfm3-1-7b
+```
+
+Live check on the current reader (2026-12-17): substance 21/21, raw JSON
+21/21, strict quotes 20/21, p50 0.32 s, max 0.45 s; concurrent 3/3 in 0.73 s;
+sustained 20/20 p50 0.23 s (report copied to the ForgeHost scratch dir as
+`reader-eval-current.json`).
+
 ### Radiance LFM3 variant — converted and A/B tested; decision: stay on llama.cpp (2026-12-17)
 
 Tested the Radiance variant of the text reader on a scratch server (port 8230), with
 production `s3`/`a1` untouched. Artifacts on ForgeHost: `/home/testuser/radiance-test/lfm3-rad/`
-(`ckpt/`, `lfm3-1.7b-iq8r.rad`, `radiance.yaml`, `convert.log`, `ab-report.json`,
-`bench-report.json`). No Forge catalog row, pool occupant or setting was changed, and no
+(`radiance.yaml`, `convert.log`, `ab-report.json`, `bench-report.json`,
+`reader-eval-current.json`; the 3.5 GB `ckpt/` and 2.5 GB `lfm3-1.7b-iq8r.rad`
+were removed after the decision to reclaim space — reconvert from the recipe if
+ever revisited). No Forge catalog row, pool occupant or setting was changed, and no
 service is left running.
 
 - **Conversion (build 33, `radiance 2.4.1`, plugin `lfm3_bf16 0.1.0`, `--kernels libhalo`):**

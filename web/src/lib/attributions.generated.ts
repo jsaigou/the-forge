@@ -114,7 +114,7 @@ export const NPM_DEPS: NpmDep[] = [
   },
   {
     "name": "vite",
-    "version": "8.3.5",
+    "version": "8.4.4",
     "license": "MIT",
     "projectUrl": "https://vite.dev",
     "direct": false
