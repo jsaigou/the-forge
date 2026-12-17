@@ -485,8 +485,11 @@ func TestMintScopedKeyRulesAndIdentity(t *testing.T) {
 			_, e := f.a.MintScopedKey(ctx, "a", "", RoleAdmin, "", f.now.Add(25*time.Hour), ScopeCatalog)
 			return e
 		},
-		"no valid role":  func() error { _, e := f.a.MintScopedKey(ctx, "a", "", "superuser", "", soon, ScopeCatalog); return e },
-		"router + scope": func() error { _, e := f.a.mintKey(ctx, KindRouter, "a", "", "", "", soon, ScopeCatalog); return e },
+		"no valid role": func() error { _, e := f.a.MintScopedKey(ctx, "a", "", "superuser", "", soon, ScopeCatalog); return e },
+		"router + scope": func() error {
+			_, e := f.a.mintKey(ctx, KindRouter, "a", "", "", "", soon, ScopeCatalog, true)
+			return e
+		},
 	}
 	for name, fn := range bad {
 		if fn() == nil {

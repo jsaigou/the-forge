@@ -166,6 +166,7 @@
   "cli.speech.install.untested": "  this processor (%s) is untested",
   "cli.speech.install.verifying": "  checking %s",
   "cli.speech.install.would": "  would %s",
+  "cli.speech.key.root_refused": "run this as the Forge's service user, not as root, for example: sudo -u forge /opt/forge/forge speech key rotate",
   "cli.speech.key.kept": "the speech service's key is still good (expires %s)",
   "cli.speech.key.restart": "restart the speech service to use it: systemctl restart forge-tts",
   "cli.speech.key.voice_studio": "gave Voice Studio's settings the speech service's token: %s",

@@ -112,7 +112,7 @@ func TestMultiProvider_PrioritySelectionAndAliasConvergence(t *testing.T) {
 	aiandSrv, aiandModel := newRecordingUpstream(t, "aiand", 200)
 	qwenSrv, qwenModel := newRecordingUpstream(t, "qwen", 200)
 
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +171,7 @@ func TestMultiProvider_DisabledProviderDropsOut(t *testing.T) {
 	aiandSrv, aiandModel := newRecordingUpstream(t, "aiand", 200)
 	qwenSrv, qwenModel := newRecordingUpstream(t, "qwen", 200)
 
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,7 +214,7 @@ func TestMultiProvider_AllDisabled(t *testing.T) {
 	aiandSrv, _ := newRecordingUpstream(t, "aiand", 200)
 	qwenSrv, _ := newRecordingUpstream(t, "qwen", 200)
 
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -249,7 +249,7 @@ func TestMultiProvider_FailoverSetting(t *testing.T) {
 	aiandSrv, aiandModel := newRecordingUpstream(t, "aiand", 200)
 	qwenSrv, _ := newRecordingUpstream(t, "qwen", 500) // primary errors
 
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -301,7 +301,7 @@ func TestMultiProvider_PassiveHealthSkipsDegradedPrimary(t *testing.T) {
 	aiandSrv, aiandModel := newRecordingUpstream(t, "aiand", 200)
 	qwenSrv, qwenModel := newRecordingUpstream(t, "qwen", 500)
 
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}

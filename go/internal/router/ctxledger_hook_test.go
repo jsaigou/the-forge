@@ -76,7 +76,7 @@ func ledgerRig(t *testing.T, f *slotFake) (*httptest.Server, *ctxledger.Ledger, 
 	port := portFromURL(t, up.URL)
 	cat := newFakeCatalog()
 	cat.setProbe(port, SlotProbe{Healthy: true, ModelPath: "/models/test.gguf"})
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}

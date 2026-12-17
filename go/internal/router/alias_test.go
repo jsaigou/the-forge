@@ -30,7 +30,7 @@ func TestChatCompletions_ModelAlias_ResolvesAndForcesDefaults(t *testing.T) {
 	defer upstream.Close()
 	port := portFromURL(t, upstream.URL)
 
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +114,7 @@ func TestMergeForcedDefaults_StripsDisallowedKeys(t *testing.T) {
 // TestChatCompletions_ModelAlias_Hidden404s: a hidden alias must not be
 // reachable, same as a genuinely unknown model name.
 func TestChatCompletions_ModelAlias_Hidden404s(t *testing.T) {
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +149,7 @@ func TestChatCompletions_ModelAlias_Hidden404s(t *testing.T) {
 // target config has since been hidden must not route either — the alias's
 // own visibility is not the only gate.
 func TestChatCompletions_ModelAlias_TargetHiddenNotRoutable(t *testing.T) {
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +185,7 @@ func TestChatCompletions_ModelAlias_TargetHiddenNotRoutable(t *testing.T) {
 // pointed at one fixed model string keeps working), carrying the target
 // config's own context length.
 func TestBuildModelsResponse_ListsVisibleAliases(t *testing.T) {
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -30,7 +30,7 @@ const imageRequest = `{"model":"%s","messages":[{"role":"user","content":[{"type
 func imageBody(model string) string { return strings.Replace(imageRequest, "%s", model, 1) }
 
 func TestImageToTextOnlyConfigIsRefusedBeforeDispatch(t *testing.T) {
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +66,7 @@ func TestImageToTextOnlyConfigIsRefusedBeforeDispatch(t *testing.T) {
 }
 
 func TestHiddenModelAnswersModelNotRoutable(t *testing.T) {
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +123,7 @@ func (flakyVariantCatalog) GetVariant(context.Context, int64) (store.Variant, er
 
 // An unresolvable catalog never blocks a request (the gate fails open), but the failure is no longer silent: it is logged.
 func TestModalityGateFailsOpenAndLogsWhenTheCatalogCannotAnswer(t *testing.T) {
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}

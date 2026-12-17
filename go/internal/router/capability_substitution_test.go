@@ -65,7 +65,7 @@ type substitutionHarness struct {
 
 func newSubstitutionHarness(t *testing.T, mode string) *substitutionHarness {
 	t.Helper()
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}

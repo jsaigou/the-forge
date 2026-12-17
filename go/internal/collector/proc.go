@@ -3,10 +3,12 @@
 package collector
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
 // Proc reads /proc. Root overrides the mount point for tests ("" = /proc).
@@ -196,16 +198,32 @@ func (p Proc) PortArg(pid int) (int, bool) {
 	}
 	for i, a := range args {
 		if a == "--config" && i+1 < len(args) {
-			return settingsFilePort(args[i+1])
+			file := args[i+1]
+			if !filepath.IsAbs(file) { // relative to where the engine runs, not to where the collector does
+				file = filepath.Join(p.root(), strconv.Itoa(pid), "cwd", file)
+			}
+			return settingsFilePort(file)
 		}
 	}
 	return 0, false
 }
 
+const maxSettingsBytes = 1 << 20
+
 // settingsFilePort reads "port:" from the "server:" section of an engine settings file. Only that section counts: a model entry may carry its
 // own keys. ok=false when the file cannot be read (it belongs to another user, or it is gone) or states no port.
 func settingsFilePort(path string) (int, bool) {
-	raw, err := os.ReadFile(path)
+	// path comes from another process's command line, so it can name anything: a FIFO would block the collector and /dev/zero would exhaust its
+	// memory. Open without blocking, require a regular file and read no more than a settings file could be.
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0) //nolint:gosec // G304: the file the engine was started with; only its port is read
+	if err != nil {
+		return 0, false
+	}
+	defer func() { _ = f.Close() }() // read only
+	if st, err := f.Stat(); err != nil || !st.Mode().IsRegular() {
+		return 0, false
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, maxSettingsBytes))
 	if err != nil {
 		return 0, false
 	}
@@ -282,7 +300,7 @@ func (p Proc) RSSBytes(pid int) float64 {
 // per GPU context) — all fds from the same open share one "drm-client-id"
 // and the kernel repeats that client's totals on every one of them. Summing
 // across fds would double- (or triple-, or...) count the same memory, so
-// this dedupes by drm-client-id and keeps one reading per unique client.
+// this dedupes by device (drm-pdev) and drm-client-id, which is only unique within one device.
 func (p Proc) GPUMemoryBytes(pid int) float64 {
 	dir := filepath.Join(p.root(), strconv.Itoa(pid), "fdinfo")
 	entries, err := os.ReadDir(dir)
@@ -300,10 +318,12 @@ func (p Proc) GPUMemoryBytes(pid int) float64 {
 		if !strings.Contains(text, "drm-driver:\tamdgpu") {
 			continue
 		}
-		clientID := ""
+		clientID, device := "", ""
 		var vram, gtt float64
 		for _, line := range strings.Split(text, "\n") {
 			switch {
+			case strings.HasPrefix(line, "drm-pdev:"):
+				device = strings.TrimSpace(strings.TrimPrefix(line, "drm-pdev:"))
 			case strings.HasPrefix(line, "drm-client-id:"):
 				clientID = strings.TrimSpace(strings.TrimPrefix(line, "drm-client-id:"))
 			case strings.HasPrefix(line, "drm-memory-vram:"):
@@ -312,10 +332,10 @@ func (p Proc) GPUMemoryBytes(pid int) float64 {
 				gtt = parseFdinfoKiB(line, "drm-memory-gtt:")
 			}
 		}
-		if clientID == "" || seen[clientID] {
+		if clientID == "" || seen[device+"/"+clientID] {
 			continue
 		}
-		seen[clientID] = true
+		seen[device+"/"+clientID] = true
 		total += vram + gtt
 	}
 	return total

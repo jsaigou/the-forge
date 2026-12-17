@@ -78,7 +78,7 @@ func seedVirtualModelConfig(t *testing.T, db *store.DB, name string, tierID, ran
 }
 
 func TestCapabilityTierVirtualCandidates_RankOrderAndHiddenExcluded(t *testing.T) {
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func TestCapabilityTierVirtualCandidates_RankOrderAndHiddenExcluded(t *testing.T
 }
 
 func TestThroughputVirtualCandidates_ExcludesUnprofiledAndSortsDescending(t *testing.T) {
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +141,7 @@ func TestThroughputVirtualCandidates_ExcludesUnprofiledAndSortsDescending(t *tes
 }
 
 func TestResolveVirtualModel_PrefersLoadedThenFallsBackToRank1(t *testing.T) {
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}

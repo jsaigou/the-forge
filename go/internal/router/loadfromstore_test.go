@@ -6,8 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
-
-	"github.com/jsaigou/the-forge/internal/store"
 )
 
 // TestLoadFromStoreEmpty proves LoadFromStore behaves like ParseConfig on an
@@ -16,7 +14,7 @@ import (
 // docs/v5-toml-decommission.md §4). Backends/Routes stay nil — ADR-0007
 // leaves no schema for them here; see LoadFromStore's doc comment.
 func TestLoadFromStoreEmpty(t *testing.T) {
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}
@@ -42,7 +40,7 @@ func TestLoadFromStoreEmpty(t *testing.T) {
 // TestLoadFromStorePopulated exercises the real path: the infra.router
 // settings key set, mirroring what the Phase 2 cutover migration will write.
 func TestLoadFromStorePopulated(t *testing.T) {
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}
@@ -83,7 +81,7 @@ func TestLoadFromStorePopulated(t *testing.T) {
 // TestLoadFromStoreRejectsBadEmbeddingURL proves validate() still runs
 // against a store-sourced config, not just a file-sourced one.
 func TestLoadFromStoreRejectsBadEmbeddingURL(t *testing.T) {
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}

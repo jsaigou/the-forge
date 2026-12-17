@@ -109,6 +109,10 @@ func runSpeechKey(args []string) error {
 	if fl.NArg() != 0 {
 		return errors.New(i18n.T("cli.speech.usage"))
 	}
+	// As root the rewritten env files would belong to root (mode 0600), and forge-tts could no longer read them.
+	if os.Geteuid() == 0 {
+		return errors.New(i18n.T("cli.speech.key.root_refused"))
+	}
 	db, err := store.Open(*dbPath)
 	if err != nil {
 		return err
@@ -197,14 +201,18 @@ func rotateSpeechKey(ctx context.Context, auth *authz.Authorizer, envFile, studi
 		}
 	}
 	expires := now.Add(authz.MaxSpeechKeyTTL - time.Hour)
-	key, err := auth.MintScopedKey(ctx, speechKeyName, "", authz.RoleOperator, "127.0.0.1", expires, authz.ScopeSpeech)
+	// The old key is revoked only once the new one is on disk: a failed write must not leave forge-tts holding a dead key.
+	key, keyid, err := auth.MintScopedKeyAlongside(ctx, speechKeyName, authz.RoleOperator, "127.0.0.1", expires, authz.ScopeSpeech)
 	if err != nil {
 		return none, false, err
 	}
 	if err := updateEnvFile(envFile, map[string]string{
 		"FORGE_TTS_DAEMON_KEY": key, "FORGE_TTS_DAEMON_KEY_EXPIRES": expires.Format(time.DateOnly), "FORGE_TTS_INTERNAL_TOKEN": token,
 	}); err != nil {
-		return none, false, err
+		return none, false, errors.Join(err, auth.RevokeKey(ctx, keyid))
+	}
+	if err := auth.RevokeOthersNamed(ctx, speechKeyName, keyid); err != nil {
+		return none, false, fmt.Errorf("the new key is in place, but the previous one could not be revoked: %w", err)
 	}
 	if studioEnv != "" {
 		if err := updateEnvFile(studioEnv, map[string]string{"VOICE_STUDIO_NODE_TOKEN": token}); err != nil {
@@ -275,5 +283,8 @@ func updateEnvFile(p string, set map[string]string) error {
 	if err := errors.Join(werr, tmp.Close()); err != nil {
 		return errors.Join(err, os.Remove(tmp.Name()))
 	}
-	return os.Rename(tmp.Name(), p)
+	if err := os.Rename(tmp.Name(), p); err != nil {
+		return errors.Join(err, os.Remove(tmp.Name())) // it holds the key and the token
+	}
+	return nil
 }

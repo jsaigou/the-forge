@@ -56,7 +56,7 @@ func newD1Env(t *testing.T) *d1Env {
 	t.Cleanup(e.upstream.Close)
 	port := portFromURL(t, e.upstream.URL)
 
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -9,8 +9,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-
-	"github.com/jsaigou/the-forge/internal/store"
 )
 
 // TestChatCompletions_ReasoningEffort_NativePassthrough exercises the full
@@ -26,7 +24,7 @@ func TestChatCompletions_ReasoningEffort_NativePassthrough(t *testing.T) {
 	defer upstream.Close()
 	port := portFromURL(t, upstream.URL)
 
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +77,7 @@ func TestChatCompletions_ReasoningEffort_ConfigDefaultAppliesWhenClientSilent(t 
 	defer upstream.Close()
 	port := portFromURL(t, upstream.URL)
 
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -490,6 +490,7 @@ func (s *Server) handleRecordingAudio(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
+	defer func() { _ = rd.Close() }() // read only
 	w.Header().Set("Content-Type", "audio/wav")
 	http.ServeContent(w, r, r.PathValue("stream")+".wav", time.Time{}, rd)
 }

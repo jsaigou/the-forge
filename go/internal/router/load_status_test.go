@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/jsaigou/the-forge/internal/sched"
-	"github.com/jsaigou/the-forge/internal/store"
 )
 
 // loadStatusSched is a minimal sched.Scheduler fake returning a canned
@@ -107,7 +106,7 @@ func (s *failingCatalogSched) LoadStatus(model string) sched.LoadState {
 }
 
 func TestChatCompletions_CatalogLoadFailed_SurfacesRefusalReason(t *testing.T) {
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}

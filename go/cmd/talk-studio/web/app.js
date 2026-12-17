@@ -476,41 +476,74 @@ async function deletePreset() {
 // ---- recording a conversation -------------------------------------------------------------------------------------------------------------
 
 class Recorder {
-  constructor() { this.id = null; this.pending = { user: [], model: [] }; this.sent = { user: 0, model: 0 }; this.events = []; this.t0 = performance.now(); this.timer = null; this.retrying = false; this.busy = false; }
-  async open(meta) { const r = await api('POST', '/api/recordings', meta); this.id = r.id; this.timer = setInterval(() => this.flush(), 5000); }
+  constructor() { this.id = null; this.pending = { user: [], model: [] }; this.sent = { user: 0, model: 0 }; this.events = []; this.t0 = performance.now(); this.timer = null; this.retrying = false; this.flushing = null; this.closed = false; }
+  async open(meta) {
+    const r = await api('POST', '/api/recordings', meta);
+    // The conversation was ended while the server was answering: nothing will ever close this recording, so drop it now.
+    if (this.closed) { try { await api('DELETE', `/api/recordings/${r.id}`); } catch { /* an empty entry is harmless */ } return; }
+    this.id = r.id; this.timer = setInterval(() => this.flush(), 5000);
+  }
   add(stream, f32) { this.pending[stream].push(bytesOf(i16(f32))); }
   event(e) { this.events.push(JSON.stringify({ t: +((performance.now() - this.t0) / 1000).toFixed(3), ...e })); }
   savedSeconds() { return Math.min(this.sent.user, this.sent.model || this.sent.user) / (SAMPLE_RATE * 2); }
-  async flush() {
-    if (!this.id || this.busy) return;
-    this.busy = true;
+  // One upload at a time; a caller that arrives during one gets the same promise, so close() really waits for it.
+  flush() {
+    if (!this.id) return Promise.resolve();
+    if (!this.flushing) this.flushing = this.upload().finally(() => { this.flushing = null; });
+    return this.flushing;
+  }
+  // The queues are taken before the first await, so frames and events that arrive during an upload wait for the next one. Whatever is not
+  // acknowledged goes back to the front of its queue.
+  async upload() {
     try {
       for (const stream of ['user', 'model']) {
         const parts = this.pending[stream];
         if (!parts.length) continue;
-        const all = new Uint8Array(parts.reduce((n, p) => n + p.length, 0)); let o = 0; for (const p of parts) { all.set(p, o); o += p.length; }
-        for (let at = 0; at < all.length; at += 1 << 20) {
-          const chunk = all.subarray(at, Math.min(all.length, at + (1 << 20)));
-          const r = await fetch(`/api/recordings/${this.id}/audio/${stream}?offset=${this.sent[stream]}`, { method: 'PUT', body: chunk });
-          if (r.status === 409) {
-            const d = await r.json().catch(() => ({}));
-            // The server already holds some of this (a reply was lost): carry on from where it really is.
-            const have = Number(d.size) || 0, skip = have - this.sent[stream];
-            this.sent[stream] = have;
-            if (skip > 0 && skip < chunk.length) { const rest = chunk.subarray(skip); const r2 = await fetch(`/api/recordings/${this.id}/audio/${stream}?offset=${have}`, { method: 'PUT', body: rest }); if (!r2.ok) throw new Error('resume failed'); this.sent[stream] = have + rest.length; }
-            else if (skip < 0) throw new Error('the server holds less than was sent');
-          } else if (!r.ok) throw new Error('HTTP ' + r.status);
-          else this.sent[stream] += chunk.length;
-        }
         this.pending[stream] = [];
+        const all = new Uint8Array(parts.reduce((n, p) => n + p.length, 0)); let o = 0; for (const p of parts) { all.set(p, o); o += p.length; }
+        const base = this.sent[stream]; // the server offset of all[0]
+        let at = 0;
+        try {
+          while (at < all.length) {
+            const chunk = all.subarray(at, Math.min(all.length, at + (1 << 20)));
+            const r = await fetch(`/api/recordings/${this.id}/audio/${stream}?offset=${base + at}`, { method: 'PUT', body: chunk });
+            if (r.status === 409) {
+              const d = await r.json().catch(() => ({}));
+              // The server already holds some of this (a reply was lost): carry on from where it really is.
+              const have = Number(d.size) || 0;
+              if (have <= base + at) throw new Error('the server holds less than was sent');
+              at = Math.min(all.length, have - base);
+              this.sent[stream] = have;
+              continue;
+            }
+            if (!r.ok) throw new Error('HTTP ' + r.status);
+            at += chunk.length;
+            this.sent[stream] = base + at;
+          }
+        } finally {
+          if (at < all.length) this.pending[stream].unshift(all.subarray(at));
+        }
       }
-      if (this.events.length) { const body = this.events.join('\n'); const r = await fetch(`/api/recordings/${this.id}/events`, { method: 'POST', body }); if (!r.ok) throw new Error('events HTTP ' + r.status); this.events = []; }
+      if (this.events.length) {
+        const batch = this.events;
+        this.events = [];
+        let ok = false;
+        try {
+          const r = await fetch(`/api/recordings/${this.id}/events`, { method: 'POST', body: batch.join('\n') });
+          if (!r.ok) throw new Error('events HTTP ' + r.status);
+          ok = true;
+        } finally {
+          if (!ok) this.events = batch.concat(this.events);
+        }
+      }
       this.retrying = false;
-    } catch { this.retrying = true; } finally { this.busy = false; }
+    } catch { this.retrying = true; }
   }
   async close(stats) {
+    this.closed = true;
     clearInterval(this.timer);
-    for (let i = 0; i < 3 && (this.busy || this.pending.user.length || this.pending.model.length || this.events.length); i++) { await this.flush(); if (this.retrying) await new Promise((r) => setTimeout(r, 500)); }
+    if (!this.id) return; // open() is still waiting and will delete what it made
+    for (let i = 0; i < 3 && (this.flushing || this.pending.user.length || this.pending.model.length || this.events.length); i++) { await this.flush(); if (this.retrying) await new Promise((r) => setTimeout(r, 500)); }
     // A conversation that never got going (the engine refused, the microphone was missing) has nothing worth keeping.
     if (!this.sent.user && !this.sent.model && !this.pending.user.length && !this.pending.model.length) {
       try { await api('DELETE', `/api/recordings/${this.id}`); } catch { /* an empty entry is harmless */ }
@@ -773,7 +806,9 @@ async function start() {
     let vid = '', sampleText = '';
     if (cv && cv.kind === 'rec') {
       vid = cv.v.id;
-      const bytes = new Uint8Array(await (await fetch(`/api/voices/${vid}/audio`)).arrayBuffer());
+      const audio = await fetch(`/api/voices/${vid}/audio`);
+      if (!audio.ok) throw new Error('could not read the saved voice');
+      const bytes = new Uint8Array(await audio.arrayBuffer());
       // The whole WAV file, header included: the engine reads a container, not bare samples.
       reference = { id: 'voice-' + vid, audio_b64: b64(bytes) };
     } else if (cv && cv.kind === 'vs') {
@@ -791,9 +826,11 @@ async function start() {
     const sess = await api('POST', '/api/session', { model: S.model.id });
     if (stale()) return;
     const ctx = await ensureCtx();
+    if (stale()) return;
     S.playout = new Playout({ ctx, targetFrames: 1 });
     S.rec = new Recorder();
     await S.rec.open({ model: S.model.id, voice: vid, card: card === undefined ? undefined : card });
+    if (stale()) return;
     if (sampleText) S.rec.event({ type: 'sample', voice: vid, text: sampleText });
     const url = new URL(sess.ws_url); url.searchParams.set('ticket', sess.ticket);
     S.session = new DuplexSession({ url: url.toString(), tenant: sess.tenant, text: S.model.text, card, reference, onEvent });
@@ -802,6 +839,7 @@ async function start() {
     S.timer = setInterval(tick, 10);
     S.uiTimer = setInterval(render, 200);
   } catch (e) {
+    if (stale()) return; // ended or superseded: this failure must not tear down what came after
     banner(e.code === 'duplex_unreachable' || e.code === 'duplex_refused' ? `The speech service did not answer: ${e.message}` : e.message);
     end('could not start', true);
   }

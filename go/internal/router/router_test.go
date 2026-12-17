@@ -185,7 +185,7 @@ func TestModels_List(t *testing.T) {
 	// /v1/models is entirely store-backed post-cutover (TOML decommission
 	// Phase 3, docs/v5-toml-decommission.md §6) — a visible catalog Config
 	// is listed with its static NCtx, no live slot probe involved.
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,7 +235,7 @@ func TestModels_UnloadedConfigStillListed(t *testing.T) {
 	// consumer can never discover it to request it and trigger the
 	// on-demand load path (see TestChatCompletions_CatalogConfig and
 	// TestModels_ThenOnDemandLoad).
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -271,7 +271,7 @@ func TestModels_ThenOnDemandLoad(t *testing.T) {
 	defer upstream.Close()
 	port := portFromURL(t, upstream.URL)
 
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -793,7 +793,7 @@ func TestChatCompletions_CompressorPassthroughGlobal(t *testing.T) {
 	}))
 	defer realUpstream.Close()
 
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -867,7 +867,7 @@ func TestChatCompletions_CompressorPassthroughPerService(t *testing.T) {
 	}))
 	defer kimiReal.Close()
 
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -963,7 +963,7 @@ func TestChatCompletions_SharedExternalCompressor_RoutesProviderWithNoDedicatedP
 	}))
 	defer realUpstream.Close()
 
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1030,7 +1030,7 @@ func TestChatCompletions_SharedExternalCompressor_DisabledFallsThroughDirect(t *
 	}))
 	defer realUpstream.Close()
 
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1093,7 +1093,7 @@ func TestChatCompletions_SharedExternalCompressor_DedicatedProxyTakesPrecedence(
 	}))
 	defer realUpstream.Close()
 
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1169,7 +1169,7 @@ func TestChatCompletions_SharedExternalCompressor_ForwardsPerProviderUpstreamHea
 	}))
 	defer externalCompressor.Close()
 
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1266,7 +1266,7 @@ func TestChatCompletions_SharedExternalCompressor_BypassIsolatedFromDedicatedPro
 	}))
 	defer deepseekReal.Close()
 
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1745,7 +1745,7 @@ func TestChatCompletions_CatalogConfig(t *testing.T) {
 	defer upstream.Close()
 	port := portFromURL(t, upstream.URL)
 
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1778,7 +1778,7 @@ func TestChatCompletions_CatalogConfig(t *testing.T) {
 func TestChatCompletions_CatalogConfig_HiddenNotFound(t *testing.T) {
 	// A hidden catalog Config must not be reachable via a0 — 404, same as a
 	// genuinely unknown model.
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1805,7 +1805,7 @@ func TestChatCompletions_CatalogConfig_HiddenNotFound(t *testing.T) {
 func TestChatCompletions_CatalogConfig_LoadFailed(t *testing.T) {
 	// A visible catalog Config whose on-demand load fails must surface as a
 	// 502, not silently 404 (which would look like "model doesn't exist").
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1833,7 +1833,7 @@ func TestChatCompletions_UnknownModelStillNotFound(t *testing.T) {
 	// A model name that is neither a router.toml route nor a catalog Config
 	// must still 404, even with StoreCatalog wired — no regression to the
 	// existing "unknown model" behavior.
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1876,7 +1876,7 @@ func TestChatCompletions_CatalogConfigOutranksStaleStaticRoute(t *testing.T) {
 	freshPort := portFromURL(t, freshUpstream.URL)
 	stalePort := portFromURL(t, staleUpstream.URL)
 
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1957,7 +1957,7 @@ func TestChatCompletions_LocalCompressor_RoutesViaSharedProxyWithHeader(t *testi
 	defer rawSlot.Close()
 	slotPort := portFromURL(t, rawSlot.URL)
 
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2013,7 +2013,7 @@ func TestChatCompletions_LocalCompressor_DisabledByDefault(t *testing.T) {
 	defer rawSlot.Close()
 	slotPort := portFromURL(t, rawSlot.URL)
 
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2067,7 +2067,7 @@ func TestChatCompletions_LocalCompressor_OrphanedProxySkipped(t *testing.T) {
 	defer rawSlot.Close()
 	slotPort := portFromURL(t, rawSlot.URL)
 
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2124,7 +2124,7 @@ func TestChatCompletions_LocalCompressor_BypassRoutesDirectToSlot(t *testing.T) 
 	defer rawSlot.Close()
 	slotPort := portFromURL(t, rawSlot.URL)
 
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2195,7 +2195,7 @@ func TestChatCompletions_LocalCompressor_StripsForgedClientHeader(t *testing.T) 
 	defer rawSlot.Close()
 	slotPort := portFromURL(t, rawSlot.URL)
 
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2297,7 +2297,7 @@ func TestChatCompletions_RemoteOffering_ViaCompressorProxy(t *testing.T) {
 	}))
 	defer realUpstream.Close()
 
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2354,7 +2354,7 @@ func TestChatCompletions_RemoteOffering_NoProxyLinkedGoesDirect(t *testing.T) {
 	}))
 	defer realUpstream.Close()
 
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2398,7 +2398,7 @@ func TestChatCompletions_RemoteOffering_NoProxyLinkedGoesDirect(t *testing.T) {
 }
 
 func TestChatCompletions_RemoteOffering_DisabledNotFound(t *testing.T) {
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2555,7 +2555,7 @@ func TestChatCompletions_LocalCompressorDown_AutoBypassesToSlot(t *testing.T) {
 	defer rawSlot.Close()
 	slotPort := portFromURL(t, rawSlot.URL)
 
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2617,7 +2617,7 @@ func TestChatCompletions_LocalCompressorAndSlotBothDown_StillFails(t *testing.T)
 	defer rawSlot.Close()
 	slotPort := portFromURL(t, rawSlot.URL)
 
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2679,7 +2679,7 @@ func TestChatCompletions_DedicatedRemoteProxyDown_AutoBypassesToProvider(t *test
 	}))
 	defer realUpstream.Close()
 
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2747,7 +2747,7 @@ func TestChatCompletions_SharedExternalProxyDown_AutoBypassesToProvider(t *testi
 	}))
 	defer realUpstream.Close()
 
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2828,7 +2828,7 @@ func TestChatCompletions_CompressorRelayed5xx_DoesNotBypass(t *testing.T) {
 	defer rawSlot.Close()
 	slotPort := portFromURL(t, rawSlot.URL)
 
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2883,7 +2883,7 @@ func TestChatCompletions_AllBackendsUnavailable_CompressorRelayedFailureLayer(t 
 	defer rawSlot.Close()
 	slotPort := portFromURL(t, rawSlot.URL)
 
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2935,7 +2935,7 @@ func TestChatCompletions_DoesNotForwardTheCallersAuthorization(t *testing.T) {
 				w.Write([]byte(`{"id":"x","object":"chat.completion","choices":[]}`))
 			}))
 			defer upstream.Close()
-			db, err := store.Open(":memory:")
+			db, err := openTestStore(t)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -77,7 +77,7 @@ func TestReadChatBodyHoldsOnlyAFewLargeBodies(t *testing.T) {
 }
 
 func TestOnlyAVideoRequestMayExceedTheOrdinaryLimit(t *testing.T) {
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +102,7 @@ func TestOnlyAVideoRequestMayExceedTheOrdinaryLimit(t *testing.T) {
 }
 
 func TestVideoGate(t *testing.T) {
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}

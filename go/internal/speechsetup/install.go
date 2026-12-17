@@ -496,6 +496,10 @@ func (in *Installer) smoke(ctx context.Context, r Recipe) error {
 	if problems := r.Check(in.staging(r)); len(problems) > 0 {
 		return (&FilesMissingError{Recipe: r.ID, Problems: problems})
 	}
+	// A pass from an earlier run says nothing about what is staged now: activate must not find it if this one fails.
+	if err := os.Remove(path.Join(dir, triedMark)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
 	logPath := path.Join(in.staging(r), "smoke.log")
 	in.say("cli.speech.install.log", logPath)
 	logFile, err := os.Create(logPath) //nolint:gosec // G304: a path under the engine root, from a compiled recipe
@@ -614,7 +618,7 @@ func speak(ctx context.Context, client *http.Client, base string, s TrialRequest
 	if seconds < 0.3 || seconds > 30 {
 		return 0, fmt.Errorf("%.2f seconds of audio is not a spoken sentence", seconds)
 	}
-	if level < 0.003 {
+	if !(level >= 0.003) || math.IsInf(level, 0) { // written this way so NaN fails too
 		return 0, fmt.Errorf("the audio is silent")
 	}
 	return seconds, nil

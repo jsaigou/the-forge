@@ -339,7 +339,7 @@ func (a *Authorizer) verifyBearer(ctx context.Context, ip, token string, want Ke
 // (security sprint 3, #34/#36). Callers choose the defaults for their own
 // surface — MintKey itself applies none.
 func (a *Authorizer) MintKey(ctx context.Context, kind KeyKind, name, displayName string, role Role, boundIP string, expiresAt time.Time) (string, error) {
-	return a.mintKey(ctx, kind, name, displayName, role, boundIP, expiresAt, "")
+	return a.mintKey(ctx, kind, name, displayName, role, boundIP, expiresAt, "", true)
 }
 
 // Key scopes (ADR-0020 F11). A scoped key can only be a forge key, must expire, and may live at most the scope's limit: it exists so a caller can be
@@ -394,6 +394,10 @@ func loopbackBinding(boundIP string) bool {
 // MintScopedKey is MintKey for a scoped forge key: scope must be a real scope and expiresAt must be set and within the scope's limit of now. A
 // speech-scoped key must also be bound to a loopback address. Re-minting the same name still rotates it, exactly as MintKey does.
 func (a *Authorizer) MintScopedKey(ctx context.Context, name, displayName string, role Role, boundIP string, expiresAt time.Time, scope string) (string, error) {
+	return a.mintScoped(ctx, name, displayName, role, boundIP, expiresAt, scope, true)
+}
+
+func (a *Authorizer) mintScoped(ctx context.Context, name, displayName string, role Role, boundIP string, expiresAt time.Time, scope string, rotate bool) (string, error) {
 	if scope == "" || !ValidScope(scope) {
 		return "", fmt.Errorf("authz: mint: scope must be %q, %q, %q or %q", ScopeCatalog, ScopeSpeech, ScopeDuplex, ScopeSpeechSetup)
 	}
@@ -406,10 +410,40 @@ func (a *Authorizer) MintScopedKey(ctx context.Context, name, displayName string
 	if (scope == ScopeSpeech || scope == ScopeDuplex) && !loopbackBinding(boundIP) {
 		return "", fmt.Errorf("authz: mint: a %s-scoped key must be bound to a loopback address (for example 127.0.0.1)", scope)
 	}
-	return a.mintKey(ctx, KindForge, name, displayName, role, boundIP, expiresAt, scope)
+	return a.mintKey(ctx, KindForge, name, displayName, role, boundIP, expiresAt, scope, rotate)
 }
 
-func (a *Authorizer) mintKey(ctx context.Context, kind KeyKind, name, displayName string, role Role, boundIP string, expiresAt time.Time, scope string) (string, error) {
+// MintScopedKeyAlongside is MintScopedKey without the rotation: keys of the same name stay valid. It is for a caller that must store the new
+// key before the old one stops working, and then calls RevokeOthersNamed (or RevokeKey on the returned id when storing failed).
+func (a *Authorizer) MintScopedKeyAlongside(ctx context.Context, name string, role Role, boundIP string, expiresAt time.Time, scope string) (token, keyid string, err error) {
+	token, err = a.mintScoped(ctx, name, "", role, boundIP, expiresAt, scope, false)
+	if err != nil {
+		return "", "", err
+	}
+	_, keyid, _, err = ParseToken(token)
+	if err != nil {
+		return "", "", err
+	}
+	return token, keyid, nil
+}
+
+// RevokeOthersNamed revokes every active forge key called name except keep.
+func (a *Authorizer) RevokeOthersNamed(ctx context.Context, name, keep string) error {
+	keys, err := a.st.Keys().List(ctx, string(KindForge))
+	if err != nil {
+		return err
+	}
+	for _, k := range keys {
+		if k.Name == name && k.KeyID != keep && k.RevokedAt.IsZero() {
+			if err := a.st.Keys().Revoke(ctx, k.KeyID); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (a *Authorizer) mintKey(ctx context.Context, kind KeyKind, name, displayName string, role Role, boundIP string, expiresAt time.Time, scope string, rotate bool) (string, error) {
 	if scope != "" && kind != KindForge {
 		return "", fmt.Errorf("authz: mint: only forge keys can be scoped")
 	}
@@ -436,7 +470,7 @@ func (a *Authorizer) mintKey(ctx context.Context, kind KeyKind, name, displayNam
 		return "", err
 	}
 	for _, k := range existing {
-		if k.Name == name && k.RevokedAt.IsZero() {
+		if rotate && k.Name == name && k.RevokedAt.IsZero() {
 			if err := a.st.Keys().Revoke(ctx, k.KeyID); err != nil {
 				return "", err
 			}

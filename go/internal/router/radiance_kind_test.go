@@ -20,7 +20,6 @@ import (
 	"github.com/jsaigou/the-forge/internal/authz"
 	"github.com/jsaigou/the-forge/internal/ctxledger"
 	"github.com/jsaigou/the-forge/internal/enginekind"
-	"github.com/jsaigou/the-forge/internal/store"
 )
 
 const radModels = `{"object":"list","data":[{"id":"qwen35moe","object":"model","owned_by":"radiance","max_model_len":262144,` +
@@ -163,7 +162,7 @@ func radianceLedgerRig(t *testing.T, h http.HandlerFunc) (*httptest.Server, *ctx
 	port := portFromURL(t, up.URL)
 	cat := newFakeCatalog()
 	cat.setProbe(port, SlotProbe{Healthy: true, ModelPath: "qwen35moe"})
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}

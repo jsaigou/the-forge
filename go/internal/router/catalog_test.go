@@ -211,7 +211,7 @@ func TestNewConfig_RejectsRouteWithUndefinedBackend(t *testing.T) {
 // appear in the /v1/models list when StoreCatalog is populated. Disabled
 // offerings are excluded.
 func TestBuildModelsResponse_StoreOfferings(t *testing.T) {
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -371,7 +371,7 @@ func seedCatalogConfig(t *testing.T, cat store.Catalog, name string, nCtx int, v
 // fix), hidden Configs are not, and a name collision with an Offering's
 // wire_model is deduplicated in favor of the Offering (listed first).
 func TestBuildModelsResponse_CatalogConfigs(t *testing.T) {
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -437,7 +437,7 @@ func TestBuildModelsResponse_CatalogConfigs(t *testing.T) {
 // ── /v1/models modalities (2026-09-13) ────────────────────────────────────
 
 func TestBuildModelsResponse_ConfigVisionModalities(t *testing.T) {
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -465,7 +465,7 @@ func TestBuildModelsResponse_ConfigVisionModalities(t *testing.T) {
 // Radiance carries the vision tower inside the .rad, so its config has no mmproj artifact. The engine kind says the
 // projector rule does not apply, and the model's modalities are what /v1/models must advertise.
 func TestBuildModelsResponse_RadianceVisionWithoutMMProj(t *testing.T) {
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -486,7 +486,7 @@ func TestBuildModelsResponse_RadianceVisionWithoutMMProj(t *testing.T) {
 }
 
 func TestBuildModelsResponse_ConfigExplicitOverrideWins(t *testing.T) {
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -521,7 +521,7 @@ func TestBuildModelsResponse_ConfigExplicitOverrideWins(t *testing.T) {
 }
 
 func TestBuildModelsResponse_OfferingModalitiesFromModel(t *testing.T) {
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -568,7 +568,7 @@ func TestBuildModelsResponse_OfferingModalitiesFromModel(t *testing.T) {
 // test is the only thing that catches it — the JSON would still be
 // perfectly valid, just silently ignored downstream.
 func TestBuildModelsResponse_VisionIsNeverOnTheWire(t *testing.T) {
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -597,7 +597,7 @@ func TestBuildModelsResponse_VisionIsNeverOnTheWire(t *testing.T) {
 }
 
 func TestBuildModelsResponse_DisplayNameUniqueOnly(t *testing.T) {
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -680,7 +680,7 @@ func (errListModelsCatalog) ListModels(context.Context) ([]store.Model, error) {
 // (unknown), never assert text-only — that would silently disable real
 // vision during a transient DB hiccup.
 func TestBuildModelsResponse_ModalityReadErrorOmitsArchitecture(t *testing.T) {
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}

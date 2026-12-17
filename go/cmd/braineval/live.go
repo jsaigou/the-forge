@@ -225,7 +225,7 @@ func (c *liveClient) ask(ctx context.Context, q liveQuestion, timeout time.Durat
 				answer = &m
 			}
 		}
-		if answer != nil && answer.Content != "" {
+		if answer != nil && (answer.Content != "" || (answer.Error != nil && *answer.Error != "")) {
 			break
 		}
 		answer = nil
@@ -369,7 +369,7 @@ func runLive(ctx context.Context, base, keyFile string, timeout time.Duration, o
 	fmt.Printf("SUMMARY live %d/%d pass; total %.0fs (mean %.1fs); %d tool rounds; brain %s\n", pass, len(results), secs, secs/float64(max(len(results), 1)), rounds, model)
 	if jsonOut != "" {
 		b, _ := json.MarshalIndent(map[string]any{"results": results}, "", " ")
-		if err := os.WriteFile(jsonOut, b, 0o644); err != nil {
+		if err := os.WriteFile(jsonOut, b, 0o600); err != nil {
 			fmt.Fprintf(os.Stderr, "braineval -live: write %s: %v\n", jsonOut, err)
 			return 1
 		}

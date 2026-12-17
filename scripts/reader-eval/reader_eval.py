@@ -327,7 +327,13 @@ def run_concurrency(base_url: str, model: str, count: int = 3, *, stream: bool =
                                                     max_tokens=max_tokens), timeout)
             for _ in range(count)
         ]
-        replies = [f.result() for f in futures]
+        replies = []
+        failures: list[str] = []
+        for f in futures:
+            try:
+                replies.append(f.result())
+            except Exception as exc:  # one failed request is a failed check, not the end of the run
+                failures.append(str(exc))
     ok = 0
     for reply in replies:
         parsed, _ = parse_result(reply["content"])[:2]
@@ -337,6 +343,7 @@ def run_concurrency(base_url: str, model: str, count: int = 3, *, stream: bool =
         "ok": ok,
         "total": count,
         "total_s": round(time.time() - started, 3),
+        "errors": failures,
         "latencies_s": [round(r["dt"], 3) for r in replies],
     }
     if not quiet:
@@ -354,9 +361,14 @@ def run_sustain(base_url: str, model: str, count: int = 20, *, stream: bool = Tr
     )
     latencies: list[float] = []
     ok = 0
+    failures: list[str] = []
     for _ in range(count):
-        reply = chat(base_url, payload_for(model, question, document, stream=stream,
-                                           max_tokens=max_tokens), timeout)
+        try:
+            reply = chat(base_url, payload_for(model, question, document, stream=stream,
+                                               max_tokens=max_tokens), timeout)
+        except Exception as exc:  # one failed request is a failed check, not the end of the run
+            failures.append(str(exc))
+            continue
         parsed, _ = parse_result(reply["content"])[:2]
         if isinstance(parsed, dict) and parsed.get("found") is True and "8080" in json.dumps(parsed):
             ok += 1
@@ -364,6 +376,7 @@ def run_sustain(base_url: str, model: str, count: int = 20, *, stream: bool = Tr
     out = {
         "ok": ok,
         "total": count,
+        "errors": failures,
         "latency_p50_s": round(statistics.median(latencies), 3) if latencies else None,
         "latency_max_s": round(max(latencies), 3) if latencies else None,
     }

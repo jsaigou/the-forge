@@ -28,6 +28,7 @@ const (
 	sampleRate     = 24000
 	maxChunkBytes  = 2 << 20   // one upload chunk
 	maxStreamBytes = 400 << 20 // one recorded stream (about 2.3 hours of 24 kHz PCM16)
+	maxEventBytes  = 32 << 20  // one recording's event log
 )
 
 var idPattern = regexp.MustCompile(`^[0-9a-f]{12}$`)
@@ -535,6 +536,22 @@ func (s *Store) Recordings() ([]Recording, error) {
 	return out, nil
 }
 
+// lockRecording takes the recording's lock and reads its metadata under it, so a read-modify-write of meta.json cannot lose another one's
+// update. The id is checked first: the lock map must not grow for ids that name nothing.
+func (s *Store) lockRecording(id string) (Recording, func(), error) {
+	if _, err := s.Recording(id); err != nil {
+		return Recording{}, nil, err
+	}
+	lk := s.recLock(id)
+	lk.Lock()
+	r, err := s.Recording(id)
+	if err != nil {
+		lk.Unlock()
+		return Recording{}, nil, err
+	}
+	return r, lk.Unlock, nil
+}
+
 // AppendAudio appends a chunk to a stream ("user" or "model") if offset equals the stream's current size. A mismatch is ErrConflict with the
 // current size, so a client that lost an acknowledgement resumes from where the server really is instead of duplicating or skipping audio.
 func (s *Store) AppendAudio(id, stream string, offset int64, chunk []byte) (int64, error) {
@@ -544,13 +561,11 @@ func (s *Store) AppendAudio(id, stream string, offset int64, chunk []byte) (int6
 	if len(chunk)%2 != 0 || len(chunk) > maxChunkBytes {
 		return 0, errors.New("a chunk is whole 16-bit samples and at most 2 MiB")
 	}
-	r, err := s.Recording(id)
+	r, unlock, err := s.lockRecording(id)
 	if err != nil {
 		return 0, err
 	}
-	lk := s.recLock(id)
-	lk.Lock()
-	defer lk.Unlock()
+	defer unlock()
 	p := s.path("recordings", id, stream+".pcm")
 	st, err := os.Stat(p)
 	size := int64(0)
@@ -587,16 +602,21 @@ func (s *Store) AppendAudio(id, stream string, offset int64, chunk []byte) (int6
 
 // AppendEvents appends JSON lines to the recording's event log.
 func (s *Store) AppendEvents(id string, lines []byte) error {
-	if _, err := s.Recording(id); err != nil {
-		return err
-	}
 	if len(lines) > maxChunkBytes {
 		return errors.New("too many events in one request")
 	}
-	lk := s.recLock(id)
-	lk.Lock()
-	defer lk.Unlock()
-	f, err := os.OpenFile(s.path("recordings", id, "events.jsonl"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	_, unlock, err := s.lockRecording(id)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	p := s.path("recordings", id, "events.jsonl")
+	if st, err := os.Stat(p); err == nil && st.Size()+int64(len(lines)) > maxEventBytes { //nolint:gosec // G703: the id was checked by lockRecording
+		return errors.New("the event log is too long")
+	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	f, err := os.OpenFile(p, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600) //nolint:gosec // G304: the id was checked by lockRecording
 	if err != nil {
 		return err
 	}
@@ -609,10 +629,11 @@ func (s *Store) AppendEvents(id string, lines []byte) error {
 }
 
 func (s *Store) FinishRecording(id string, stats json.RawMessage) (Recording, error) {
-	r, err := s.Recording(id)
+	r, unlock, err := s.lockRecording(id)
 	if err != nil {
 		return Recording{}, err
 	}
+	defer unlock()
 	now := time.Now().UTC()
 	r.Finished = &now
 	if len(stats) > 0 && json.Valid(stats) && len(stats) <= 64<<10 {
@@ -621,22 +642,34 @@ func (s *Store) FinishRecording(id string, stats json.RawMessage) (Recording, er
 	return r, s.saveRec(r)
 }
 
-// OpenAudio opens a recorded stream as a WAV (header plus the raw PCM) for http.ServeContent.
-func (s *Store) OpenAudio(id, stream string) (io.ReadSeeker, int64, error) {
+// OpenAudio opens a recorded stream as a WAV (header plus the raw PCM) for http.ServeContent. The audio is read from the file as it is served:
+// a stream can be hundreds of megabytes. The caller closes it.
+func (s *Store) OpenAudio(id, stream string) (io.ReadSeekCloser, int64, error) {
 	if stream != "user" && stream != "model" {
 		return nil, 0, ErrNotFound
 	}
 	if _, err := s.Recording(id); err != nil {
 		return nil, 0, err
 	}
-	b, err := os.ReadFile(s.path("recordings", id, stream+".pcm"))
-	if errors.Is(err, os.ErrNotExist) {
-		b = nil
-	} else if err != nil {
+	w := &wavFile{}
+	var n int64
+	f, err := os.Open(s.path("recordings", id, stream+".pcm")) //nolint:gosec // G703,G304: id and stream were checked above
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+	case err != nil:
 		return nil, 0, err
+	default:
+		st, err := f.Stat()
+		if err != nil {
+			_ = f.Close()
+			return nil, 0, err
+		}
+		w.f, n = f, st.Size()
 	}
-	wav := append(WAVHeader(len(b)), b...)
-	return &bytesReader{b: wav}, int64(len(wav)), nil
+	w.header = WAVHeader(int(n))
+	size := int64(len(w.header)) + n
+	w.SectionReader = io.NewSectionReader(w, 0, size) // the size is fixed here, so audio appended while serving is not sent
+	return w, size, nil
 }
 
 func (s *Store) Events(id string) ([]byte, error) {
@@ -663,35 +696,32 @@ func (s *Store) DeleteRecording(id string) error {
 	return os.RemoveAll(s.path("recordings", id))
 }
 
-type bytesReader struct {
-	b []byte
-	i int64
+// wavFile is a WAV header followed by the PCM in f (nil when the stream has no audio yet).
+type wavFile struct {
+	*io.SectionReader
+	header []byte
+	f      *os.File
 }
 
-func (r *bytesReader) Read(p []byte) (int, error) {
-	if r.i >= int64(len(r.b)) {
-		return 0, io.EOF
+func (w *wavFile) ReadAt(p []byte, off int64) (int, error) {
+	n := 0
+	if off < int64(len(w.header)) {
+		n = copy(p, w.header[off:])
+		off += int64(n)
 	}
-	n := copy(p, r.b[r.i:])
-	r.i += int64(n)
-	return n, nil
+	if n == len(p) {
+		return n, nil
+	}
+	if w.f == nil {
+		return n, io.EOF
+	}
+	m, err := w.f.ReadAt(p[n:], off-int64(len(w.header)))
+	return n + m, err
 }
 
-func (r *bytesReader) Seek(off int64, whence int) (int64, error) {
-	var abs int64
-	switch whence {
-	case io.SeekStart:
-		abs = off
-	case io.SeekCurrent:
-		abs = r.i + off
-	case io.SeekEnd:
-		abs = int64(len(r.b)) + off
-	default:
-		return 0, errors.New("bad whence")
+func (w *wavFile) Close() error {
+	if w.f == nil {
+		return nil
 	}
-	if abs < 0 {
-		return 0, errors.New("negative position")
-	}
-	r.i = abs
-	return abs, nil
+	return w.f.Close()
 }

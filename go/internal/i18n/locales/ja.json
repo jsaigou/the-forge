@@ -166,6 +166,7 @@
   "cli.speech.install.untested": "  このプロセッサ（%s）は未検証です",
   "cli.speech.install.verifying": "  %s を確認しています",
   "cli.speech.install.would": "  実行内容: %s",
+  "cli.speech.key.root_refused": "root ではなく Forge のサービスユーザーで実行してください。例: sudo -u forge /opt/forge/forge speech key rotate",
   "cli.speech.key.kept": "音声サービスのキーはまだ有効です（有効期限 %s）",
   "cli.speech.key.restart": "反映するには音声サービスを再起動してください: systemctl restart forge-tts",
   "cli.speech.key.voice_studio": "Voice Studio の設定に音声サービスのトークンを渡しました: %s",

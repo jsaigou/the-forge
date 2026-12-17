@@ -239,7 +239,7 @@ func storeLocalServer(t *testing.T, cfgName string, mutate func(ctx context.Cont
 	t.Helper()
 	up := newCapturedUpstream(t)
 	port := portFromURL(t, up.srv.URL)
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -385,7 +385,7 @@ func withLedger(s scenario) scenario {
 	s.name += "+ledger"
 	s.build = func(t *testing.T) (*Server, *capturedUpstream) {
 		srv, up := inner(t)
-		db, err := store.Open(":memory:")
+		db, err := openTestStore(t)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -382,7 +382,7 @@ func remoteTestDeps(t *testing.T, upstreamURL string, usage *store.DB) Deps {
 	compressorDB := usage
 	if compressorDB == nil {
 		var err error
-		compressorDB, err = store.Open(":memory:")
+		compressorDB, err = openTestStore(t)
 		if err != nil {
 			t.Fatalf("store.Open: %v", err)
 		}
@@ -411,7 +411,7 @@ func remoteTestDeps(t *testing.T, upstreamURL string, usage *store.DB) Deps {
 
 func openTestUsageDB(t *testing.T) *store.DB {
 	t.Helper()
-	db, err := store.Open(":memory:")
+	db, err := openTestStore(t)
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}
