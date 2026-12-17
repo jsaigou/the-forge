@@ -355,6 +355,68 @@ Both await operator choice before promotion.
   `/home/testuser/Documents/repo/radiance-fork` is on the 1.17 `upstream-picks` branch and lacks the plugin
   files — use `port-s5-import` or `radiance-2x-241`.
 
+### Radiance LFM3 variant — converted and A/B tested, not adopted (2026-12-17)
+
+Tested the Radiance variant of the text reader on a scratch server (port 8230), with
+production `s3`/`a1` untouched. Artifacts on ForgeHost: `/home/testuser/radiance-test/lfm3-rad/`
+(`ckpt/`, `lfm3-1.7b-iq8r.rad`, `radiance.yaml`, `convert.log`, `ab-report.json`,
+`bench-report.json`). No Forge catalog row, pool occupant or setting was changed, and no
+service is left running.
+
+- **Conversion (build 33, `radiance 2.4.1`, plugin `lfm3_bf16 0.1.0`, `--kernels libhalo`):**
+  checkpoint `LiquidAI/LFM3-1.7B` (3,457,635,448 B, sha256
+  `135922ca…`), recipe `data/recipes/lfm3-1.7b-iq8r.recipe` from
+  `~/radiance-test/port/ws-int/data/recipes/`. Wall **48.28 s**, CPU 643.25 s, peak RSS
+  **4.69 GB**; container **2,636,816,384 B (2.46 GiB)**, sha256
+  `145fa6c6…`. Plan had predicted ~2.45 GiB.
+- **Serving config:** `/home/testuser/radiance-test/lfm3-rad/radiance.yaml`, `max-model-len:
+  262144`, `max-num-seqs: 1`, bf16 KV, `memory.gpu-memory-mib: 100000` (so it fits beside
+  resident Qwen4). Health in **1.5 s** (model load 1.18 s). `/v1/models` reports
+  `max_model_len: 262144`; receipt: card holding **5.20 GiB** (weights 1.96 GiB incl. the
+  500 MiB embedding pinned in host RAM, KV cache 3.02 GiB, plus arena/queues), pinned host
+  memory 548 MiB.
+- **Memory (measured around process start):** GTT delta **5,752,639,488 B (5.36 GiB)**;
+  MemAvailable drop **6,590,509,056 B (6.14 GiB)**; VmRSS ~0.99 GB (VmHWM 2.54 GB), host
+  pinned 548 MiB. Compare llama.cpp reader: GTT delta 5,160,620,032 B (4.81 GiB),
+  MemAvailable drop 5,312,184,320 B, VmRSS 175–336 MB. Radiance is not a memory win.
+- **Speed (interleaved A/B, fresh prompt prefixes, max_tokens 128 basic / 64 long):**
+
+  | Workload | Radiance | llama.cpp reader |
+  |---|---|---|
+  | Basic ~315-token prompt: prefill / decode | **4,311 tok/s / 54.8 tok/s** | 1,043 tok/s uncached (218 cached) / **68.9 tok/s** |
+  | Long ~3,808-token prompt: prefill / decode | **5,782 tok/s** / 53.6 tok/s (TTFT 660 ms) | 3,166 tok/s (3,590 uncached + 218 cached) / **65.5 tok/s** (TTFT ~1.13 s) |
+  | Long total request | **1.60 s median** | 1.90 s median |
+
+  So Radiance prefill is **~1.8× faster** on the long prompt, while decode is **~0.8×**
+  (about 20% slower) and long-prompt total is faster only because prefill dominates there.
+  Measurements ran while Qwen4 was actively serving concurrent production traffic
+  (`vllm:num_requests_running` ~1, ~10 router requests/2 min), so both engines are below
+  their idle absolute numbers (llama.cpp reader measured 147.9 tok/s decode when Qwen4 was
+  idle); the interleaved pairing is the comparison.
+
+- **21-case reader suite (interleaved per case, same payload):**
+
+  | | Radiance | llama.cpp reader |
+  |---|---|---|
+  | Substance | 21/21 | 21/21 |
+  | Raw JSON | 21/21 | 21/21 |
+  | Strict verbatim quotes | **21/21** | 20/21 |
+  | p50 / p95 / max | 0.86 s / 1.58 s / 1.65 s | **0.73 s / 1.00 s / 1.01 s** |
+  | Reasoning tokens | 0 | 0 |
+
+  Only accuracy difference: Radiance quoted the Japanese sentence exactly
+  (`その他の注意事項`), llama drifted one word (`他の注意事項`). Earlier non-interleaved
+  run agreed on accuracy (Radiance 21/21 strict, llama 20/21) and showed Radiance 3/3
+  concurrent in 2.44 s vs llama 3/3 in 1.49 s, sustained 20/20 at p50 0.82 s with GTT
+  delta 0 and RSS +1.08 MB (llama sustained 20/20 p50 0.50 s).
+- **Decision:** not adopted; keep the standard reader on llama.cpp b12922 Vulkan build 31
+  (`lfm3-1-7b` on `s3`). Radiance's prefill gain does not help the short reader calls
+  (decode-dominated), suite latency is ~18% slower, and it uses ~0.6 GB more GTT / ~1.3 GB
+  more MemAvailable and 2.4× the disk. Revisit only if reader prompts become large-document
+  prefill-dominated, or if a tuned Radiance build (i8 KV, newer kernels) closes the decode
+  gap. Cleanup: scratch process stopped and memory returned (GTT 85.4→91.2 GB while loaded,
+  85.4 GB after); `s3` reader still healthy on 8102, Qwen4 on `a1`.
+
 ### Batch 7 — promotion checklist
 
 - [x] Batch 3 latency explanation resolved (warm-up; warmed p50 ~0.57 s on every path).
