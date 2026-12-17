@@ -1,6 +1,6 @@
 # Dedicated always-on web reader — test plan
 
-Status: **in progress 2026-12-16** (Batches 0–6 done; promotion decisions open). This plan
+Status: **promoted 2026-12-17** — `lfm3-1-7b` is the standard always-on Smith web reader (Batches 0–7 + expanded final round done). This plan
 validates running the Smith web-page reader on a dedicated **always-on**
 engine in the specialist slot pool, separate from the LLM slots and from
 Smith's active reasoning brain. It does not change production reader routing
@@ -281,16 +281,43 @@ same host/Qwen4 baseline, cleaned up after each:
 kept exact quotes in the Japanese case where `lfm3-1-7b` drifted one word.
 Both await operator choice before promotion.
 
+### Final expanded round + promotion — 2026-12-17
+
+- **Engine:** llama.cpp upstream **b12922** (`94f17f6`, 2026-12-02), **Vulkan**
+  build row 31 `llama.cpp-upstream-b12922/build-vulkan`; binary
+  `/opt/forge/llama.cpp-upstream-b12922/build-vulkan/bin/llama-server`;
+  weights `LFM3-1.7B-Q4_K_M.gguf` (1,099,627,808 B); flags `--model … --alias
+  lfm3-1-7b --ctx-size 262144 -ngl 99 --metrics --load-mode none --jinja
+  --flash-attn on --threads 16 --parallel 1`.
+- **Expanded suite (21 cases):** substance **21/21**, raw JSON **21/21** (no
+  fences), strict verbatim quotes **20/21** (only Japanese `他の注意事項` vs
+  `その他の注意事項`; second Japanese case was exact). Covered injection
+  phrases/role markup/fence break/credential exfil, no-answer/unrelated
+  documents, large docs (single and two-fact), numbers, ranges, Unicode,
+  list extraction, contradiction, two-hop.
+- **Performance/memory:** load 1.59 s; GTT delta **5,160,620,032 B (4.81 GiB)**;
+  MemAvailable drop 5,312,184,320 B; VmRSS 175–336 MB; direct prefill 3,361
+  tok/s, decode 147.9 tok/s; suite p50 **0.34 s**, p95 0.94 s, max 0.98 s;
+  3 concurrent calls 3/3 in 0.75 s; sustained 20/20 at p50 0.23 s with GTT
+  delta 0 and RSS +1.08 MB.
+- **Smith end-to-end:** `web_fetch` on `https://example.com` ran round 1 ok
+  (answer `Example Domain`, Firecrawl source); audit rows show reader calls on
+  `lfm3-1-7b`.
+- **Promoted:** occupant `lfm3-1-7b` (`catalog-config`, functions empty,
+  always-on, home `s3`, declared **6,342,385,459 B** = re-profiled safe memory)
+  and `smith.web.reader_model = "lfm3-1-7b"`. Final state: `s3` running
+  always-on, declared `19,119,913,165` (baseline + reader), Qwen4 resident on
+  `a1`, temp keys/conversation cleaned up. One-word Japanese quote drift is
+  accepted; Smith's quote filter drops non-verbatim quotes.
+
 ### Batch 7 — promotion checklist
 
 - [x] Batch 3 latency explanation resolved (warm-up; warmed p50 ~0.57 s on every path).
 - [x] Batch 4 cold boot/restart persistence verified.
 - [x] Batch 6 end-to-end Smith `web_fetch` through the dedicated occupant verified.
 - [~] Batch 5 failure semantics verified except the 502 vs 503 pool-error code decision.
-- [ ] Explicit memory declaration chosen (~6 GiB for lfm3-1-7b; ~7 GiB for gemma4-e4b-qat).
+- [x] Explicit memory declaration chosen: 6,342,385,459 B (re-profiled `lfm3-1-7b` safe memory).
 - [x] Fix profiler incremental-memory measurement and re-profile `lfm3-1-7b` (2026-12-17).
 - [ ] Smith settings UI field for `smith.web.reader_model` (or documented `forge config` operator path).
-- [ ] Operator approval to keep dedicated always-on reader occupant enabled
-      and set `smith.web.reader_model = gemma4-e4b-qat` in production.
-- [ ] Rollback steps documented: clear reader setting first, then disable/delete
-      occupant, verify budget/slots/Qwen4.
+- [x] Operator approval to promote after expanded round; `lfm3-1-7b` set as standard reader (always-on occupant + `smith.web.reader_model`).
+- [x] Rollback: clear `smith.web.reader_model`, then disable/delete the `lfm3-1-7b` occupant, verify `s3`/declared/Qwen4.
