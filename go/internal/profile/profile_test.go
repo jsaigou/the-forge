@@ -27,12 +27,14 @@ import (
 
 // fakeEngine implements engine.Engine for profile tests.
 type fakeEngine struct {
-	mu          sync.Mutex
-	slots       []string
-	loaded      map[string]string // slot → mode
-	budgetUsed  int64
-	unloadAllOK bool
-	loadOK      bool
+	mu            sync.Mutex
+	slots         []string
+	loaded        map[string]string // slot → mode
+	slotFootprint map[string]int64  // slot → bytes added to budgetUsed by Load (or seeded by a test)
+	budgetUsed    int64
+	loadAddsBytes int64 // additive footprint of one loaded slot
+	unloadAllOK   bool
+	loadOK        bool
 
 	// loadCalls/unloadCalls record every slot passed to Load/Unload, in
 	// order — selective eviction tests assert on exactly which slots were
@@ -43,11 +45,13 @@ type fakeEngine struct {
 
 func newFakeEngine() *fakeEngine {
 	return &fakeEngine{
-		slots:       []string{"a1", "a2", "a3", "a4"},
-		loaded:      map[string]string{},
-		budgetUsed:  50000 * 1024 * 1024, // 50000 MiB expressed as bytes (A1)
-		unloadAllOK: true,
-		loadOK:      true,
+		slots:         []string{"a1", "a2", "a3", "a4"},
+		loaded:        map[string]string{},
+		slotFootprint: map[string]int64{},
+		budgetUsed:    50000 * 1024 * 1024, // 50000 MiB baseline used before the target loads
+		loadAddsBytes: 50000 * 1024 * 1024, // the target's incremental footprint
+		unloadAllOK:   true,
+		loadOK:        true,
 	}
 }
 
@@ -65,6 +69,8 @@ func (f *fakeEngine) Load(_ context.Context, mode, slot string) engine.Result {
 		return engine.Result{Success: false, Message: "load failed (test)"}
 	}
 	f.loaded[slot] = mode
+	f.slotFootprint[slot] = f.loadAddsBytes
+	f.budgetUsed += f.loadAddsBytes
 	return engine.Result{Success: true}
 }
 func (f *fakeEngine) Unload(_ context.Context, slot string) engine.Result {
@@ -80,8 +86,16 @@ func (f *fakeEngine) Unload(_ context.Context, slot string) engine.Result {
 		return engine.Result{Success: false, Message: "unload failed (test)"}
 	}
 	if slot == "all" {
+		for s, fp := range f.slotFootprint {
+			f.budgetUsed -= fp
+			delete(f.slotFootprint, s)
+		}
 		f.loaded = map[string]string{}
 		return engine.Result{Success: true}
+	}
+	if fp := f.slotFootprint[slot]; fp > 0 {
+		f.budgetUsed -= fp
+		delete(f.slotFootprint, slot)
 	}
 	delete(f.loaded, slot)
 	return engine.Result{Success: true}
@@ -89,6 +103,12 @@ func (f *fakeEngine) Unload(_ context.Context, slot string) engine.Result {
 func (f *fakeEngine) CanFit(string) (engine.CanFit, error) {
 	return engine.CanFit{Fits: true}, nil
 }
+func (f *fakeEngine) SlotFootprintBytes(slot string) int64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.slotFootprint[slot]
+}
+
 func (f *fakeEngine) MemoryBudget() (engine.Budget, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -331,6 +351,29 @@ func TestRunSuccess(t *testing.T) {
 	}
 }
 
+// The profiler stores incremental footprint (peak minus pre-load baseline), not whole-system used memory. A busy
+// baseline must not inflate safe_memory_bytes and block the fit gate.
+func TestRunMeasuresIncrementalMemoryAboveBaseline(t *testing.T) {
+	fe := newFakeEngine()
+	fe.budgetUsed = 80000 * 1024 * 1024 // unrelated baseline (specialists/desktop)
+	fe.loadAddsBytes = 5000 * 1024 * 1024
+	runner, _, events, _ := newTestRunner(t, fe)
+	sub := events.Subscribe(context.Background())
+	go func() {
+		for range sub {
+		}
+	}()
+
+	res, err := runner.Run(context.Background(), RunRequest{Mode: "qwen3"})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	want := int64(5250 * 1024 * 1024) // 5000 MiB incremental * 1.05
+	if res.SafeMemoryBytes != want {
+		t.Fatalf("SafeMemoryBytes = %d, want %d (incremental, baseline excluded)", res.SafeMemoryBytes, want)
+	}
+}
+
 // TestRunSelectiveEvictionSkipsAlreadyLoadedSlot covers the operator's own
 // framing (product/QA sprint, 2026-07-29): "check if the model to be
 // profiled is actually loaded first — if it is, only unload unneeded
@@ -340,6 +383,8 @@ func TestRunSuccess(t *testing.T) {
 func TestRunSelectiveEvictionSkipsAlreadyLoadedSlot(t *testing.T) {
 	fe := newFakeEngine()
 	fe.loaded["a2"] = "qwen3" // pre-existing load, before profiling starts
+	fe.slotFootprint["a2"] = fe.loadAddsBytes
+	fe.budgetUsed += fe.loadAddsBytes
 	runner, _, events, _ := newTestRunner(t, fe)
 	runner.d.Snapshots = collector.NewStatic(&collector.Snapshot{
 		Slots: map[string]collector.SlotState{
@@ -1235,5 +1280,56 @@ func TestRunLoadsIntoAnEmptySlotInLoadOrder(t *testing.T) {
 	}
 	if !slices.Contains(fe.unloadCalls, "a1") {
 		t.Fatalf("a1 was not evicted: %v", fe.unloadCalls)
+	}
+}
+
+// baselineUsedBytes takes the minimum of settling probes so a residual GTT page still draining after Unload cannot
+// inflate the baseline and understate the model's incremental footprint.
+type baselineProbeEngine struct {
+	*fakeEngine
+	values []int64
+	i      int
+}
+
+func (e *baselineProbeEngine) MemoryBudget() (engine.Budget, error) {
+	v := e.values[len(e.values)-1]
+	if e.i < len(e.values) {
+		v = e.values[e.i]
+		e.i++
+	}
+	return engine.Budget{TotalBytes: 120000 * 1024 * 1024, UsedBytes: v, FreeBytes: 120000*1024*1024 - v}, nil
+}
+
+func TestBaselineUsedBytesUsesMinimumSettlingProbe(t *testing.T) {
+	fe := &baselineProbeEngine{fakeEngine: newFakeEngine(), values: []int64{100, 90, 80}}
+	r := &Runner{d: Deps{Engine: fe, SampleInterval: time.Millisecond, Logf: func(string, ...any) {}}}
+	got, err := r.baselineUsedBytes(context.Background(), "", false)
+	if err != nil {
+		t.Fatalf("baselineUsedBytes: %v", err)
+	}
+	if got != 80 {
+		t.Fatalf("baseline = %d, want minimum 80", got)
+	}
+}
+
+func TestBaselineUsedBytesAllowsZeroBaselineWithCounters(t *testing.T) {
+	fe := &baselineProbeEngine{fakeEngine: newFakeEngine(), values: []int64{0}}
+	r := &Runner{d: Deps{Engine: fe, SampleInterval: time.Millisecond, Logf: func(string, ...any) {}}}
+	got, err := r.baselineUsedBytes(context.Background(), "", false)
+	if err != nil || got != 0 {
+		t.Fatalf("zero baseline = %d, %v; want 0, nil", got, err)
+	}
+}
+
+func TestBaselineUsedBytesSkipsInconsistentAlreadyLoadedProbe(t *testing.T) {
+	fe := &baselineProbeEngine{fakeEngine: newFakeEngine(), values: []int64{50, 150, 160}}
+	fe.fakeEngine.slotFootprint["a2"] = 100
+	r := &Runner{d: Deps{Engine: fe, SampleInterval: time.Millisecond, Logf: func(string, ...any) {}}}
+	got, err := r.baselineUsedBytes(context.Background(), "a2", true)
+	if err != nil {
+		t.Fatalf("baselineUsedBytes: %v", err)
+	}
+	if got != 50 {
+		t.Fatalf("baseline = %d, want 50 (skip inconsistent probe, min of consistent probes)", got)
 	}
 }

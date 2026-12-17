@@ -72,7 +72,7 @@ type Result struct {
 	ActualNCtx      int    `json:"actual_n_ctx"`
 	Backend         string `json:"backend"`
 	Parallel        int    `json:"parallel"`
-	SafeMemoryBytes int64  `json:"safe_memory_bytes"`
+	SafeMemoryBytes int64  `json:"safe_memory_bytes"` // incremental peak above pre-load baseline + margin
 	// PrefillTPS/DecodeTPS are the TYPICAL figures — measured at depth 0
 	// (empty context), the first row of DepthBenchmarks. Kept as scalars
 	// (not folded into DepthBenchmarks-only) because the fit check
@@ -322,6 +322,83 @@ func (r *Runner) configID(mode string) (int64, bool) {
 	return m.ConfigID, true
 }
 
+// slotFootprinter is the optional engine capability used to exclude an already-loaded target slot's own contribution
+// from the baseline: MemoryBudget.UsedBytes is whole-system usage, so subtracting the target's measured slot footprint
+// leaves only the rest of the host. The real engine.Manager implements it; test engines implement it when needed.
+type slotFootprinter interface {
+	SlotFootprintBytes(slot string) int64
+}
+
+// baselineUsedBytes captures whole-system used memory after the other slots have been evicted and before the target is
+// loaded. For an already-loaded target, the target's own slot footprint is removed so the result is the rest of the
+// host. Peak minus this baseline is the model's incremental footprint; without this the profile would record whatever
+// other services (and the pre-existing GTT baseline) happened to be resident at the time.
+//
+// The baseline is the minimum of a few probes across one sample interval because engine.Unload can return before a
+// slot's GTT pages have fully drained (waitGTTDrain accepts 80% and its timeout still reports success). The residual
+// is monotonically falling, so the minimum is the conservative value: a slightly too-low baseline makes the recorded
+// model footprint slightly larger, never smaller.
+func (r *Runner) baselineUsedBytes(ctx context.Context, slot string, alreadyLoaded bool) (int64, error) {
+	const probes = 3
+	interval := r.d.SampleInterval
+	if interval <= 0 {
+		interval = 2 * time.Second
+	}
+	var minUsed int64 = -1
+	var fp slotFootprinter
+	hasFP := false
+	if alreadyLoaded {
+		fp, hasFP = r.d.Engine.(slotFootprinter)
+	}
+	for i := 0; i < probes; i++ {
+		budget, err := r.d.Engine.MemoryBudget()
+		if err != nil {
+			return 0, fmt.Errorf("baseline memory probe: %w", err)
+		}
+		used := budget.UsedBytes
+		if used < 0 || (used == 0 && budget.TotalBytes <= 0) {
+			return 0, errors.New("baseline memory probe returned no usable data (GPU memory counters unavailable)")
+		}
+		if alreadyLoaded {
+			var own int64
+			if hasFP {
+				own = fp.SlotFootprintBytes(slot)
+			}
+			if own <= 0 {
+				return 0, fmt.Errorf("cannot measure the incremental footprint of already-loaded %q: its slot footprint is unavailable (unload the slot and retry)", slot)
+			}
+			if own > used {
+				// A single lagging/stale sample can make the subtraction disagree; 0 is a sentinel for an inconsistent
+				// measurement, not a legitimate baseline. Skip this probe instead of latching minUsed to 0.
+				r.logf("profile: slot footprint %d bytes exceeds whole-system used %d bytes for %q; skipping probe", own, used, slot)
+				if i < probes-1 {
+					select {
+					case <-ctx.Done():
+						return 0, ctx.Err()
+					case <-time.After(interval):
+					}
+				}
+				continue
+			}
+			used -= own
+		}
+		if minUsed < 0 || used < minUsed {
+			minUsed = used
+		}
+		if i < probes-1 {
+			select {
+			case <-ctx.Done():
+				return 0, ctx.Err()
+			case <-time.After(interval):
+			}
+		}
+	}
+	if minUsed < 0 {
+		return 0, errors.New("baseline memory probe produced no consistent sample")
+	}
+	return minUsed, nil
+}
+
 // Run executes one profile run. Blocking — callers goroutine it. The run:
 // evict all → load target → verify n_ctx → fill → measure memory →
 // warm-up → benchmark → record → unload. Progress is published on the SSE
@@ -424,6 +501,17 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (Result, error) {
 	r.logf("profile: evicted all slots except target %q (already_loaded=%v)", targetSlot, wasAlreadyLoaded)
 	r.probe(ctx) // refresh snapshot so Dashboard sees the slot changes immediately
 
+	// Capture the whole-system baseline now, after other slots are evicted and before the target is loaded. Peak used
+	// memory during the depth sweep is measured by the same MemoryBudget probe; the difference is this model's
+	// incremental footprint. Subtracting only the target's own slot footprint when it was already loaded keeps the
+	// same measure for the selective-eviction path.
+	baselineBytes, err := r.baselineUsedBytes(ctx, targetSlot, wasAlreadyLoaded)
+	if err != nil {
+		r.publishFailed(ctx, req.Mode, "baseline", err)
+		return Result{}, err
+	}
+	r.logf("profile: memory baseline %d bytes (already_loaded=%v, min of 3 probes)", baselineBytes, wasAlreadyLoaded)
+
 	// Phase 2: Load target — unless it's already running there.
 	if !wasAlreadyLoaded {
 		r.publishProgress(ctx, req.Mode, "loading", map[string]any{"slot": targetSlot})
@@ -489,10 +577,15 @@ func (r *Runner) Run(ctx context.Context, req RunRequest) (Result, error) {
 	if err != nil {
 		return Result{}, cleanup("benchmarking", err)
 	}
+	incrementalPeak := peakBytes - baselineBytes
+	if incrementalPeak <= 0 {
+		return Result{}, cleanup("measuring", fmt.Errorf("profile: incremental peak memory is not positive (baseline %d, peak %d)", baselineBytes, peakBytes))
+	}
 	margin := 1.0 + r.d.MarginPct/100.0
-	safeBytes := int64(float64(peakBytes) * margin)
+	safeBytes := int64(float64(incrementalPeak) * margin)
 	result.SafeMemoryBytes = safeBytes
-	r.logf("profile: peak memory %d bytes → safe %d bytes (+%.0f%%)", peakBytes, safeBytes, r.d.MarginPct)
+	r.logf("profile: memory baseline %d bytes, peak %d bytes → incremental %d bytes → safe %d bytes (+%.0f%%)",
+		baselineBytes, peakBytes, incrementalPeak, safeBytes, r.d.MarginPct)
 	result.DepthBenchmarks = benchmarks
 	// TYPICAL = depth 0, the first sweep point — see Result's doc comment.
 	if len(benchmarks) > 0 {
@@ -857,8 +950,10 @@ func (r *Runner) runDepthSweep(ctx context.Context, mode string, port, nCtx int)
 }
 
 // samplePeakMemory probes MemoryBudget at SampleInterval cadence for
-// SampleDuration, returning the peak UsedBytes. The additive footprint
-// (gtt_used + unified_RSS) is what MemoryBudget returns (bytes since A1).
+// SampleDuration, returning the peak UsedBytes. UsedBytes is whole-system
+// usage (gtt_used + slot RSS); Run subtracts the pre-load baseline captured
+// after other slots were evicted so the stored figure is the model's
+// incremental footprint.
 func (r *Runner) samplePeakMemory(ctx context.Context) (int64, error) {
 	deadline := r.d.Now().Add(r.d.SampleDuration)
 	var peak int64

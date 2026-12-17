@@ -91,6 +91,10 @@ is changed; LibreChat/OpenCode remain compatible.
   GTT delta 4.81 GiB (~5.16 GB), warm p50 0.24 s, decode 142 tok/s, accuracy
   9/9 substance / 8/9 strict verbatim quote (Japanese quote one-word drift).
   Its stale 14.8 GB refusal was whole-host profile inflation (see test plan).
+  **2026-12-17:** profiler fixed to measure incremental footprint above
+  baseline (v0.8.40, commit `94c6f849`, OCR-reviewed); `lfm3-1-7b` re-profiled
+  to 6.34 GB safe memory. Two-option retest: lfm3 9/9 substance / 8/9 strict
+  quotes, ~2.3× faster/30% lighter than gemma, which got 9/9 strict.
   Dedicated always-on reader tests and plan: `docs/reader-always-on-test-plan.md`
   (Batches 0–2 done 2026-12-16).
 - [x] Reader `web_fetch(url, question)` extraction call (separate no-tools

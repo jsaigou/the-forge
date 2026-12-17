@@ -220,9 +220,16 @@ Ran with temporary always-on occupant on `s3`, then cleaned up:
   ~5.94 GB; GGUF metadata predicts weights 1,099,627,808 + f16 KV
   3,223,846,912 at 262144 ctx (+ buffers).
 - The same baseline inflation affects the LFM3 profile rows (and matching
-  variant-scoped `safe_memory_bytes` benchmark rows 43–46). The profiler
-  should measure incremental peak above a post-eviction/pre-load baseline;
-  fixing/re-profiling is still pending.
+  variant-scoped `safe_memory_bytes` benchmark rows 43–46). **Fixed
+  2026-12-17** (`internal/profile`, commit `94c6f849`, deployed v0.8.40):
+  profile `Run` records peak minus the post-eviction/pre-load baseline (minimum
+  of 3 settling probes; the already-loaded path subtracts the target slot's
+  `SlotFootprintBytes`; inconsistent/zero probes handled explicitly). Two
+  Open Code Review passes found the clamp/settling and zero-baseline/inconsistent
+  probe issues — all fixed with tests. `lfm3-1-7b` was re-profiled:
+  `safe_memory_bytes` **14,757,145,804 → 6,342,385,459 B (5.91 GiB)**,
+  prefill 5,285.7 tok/s, decode 147.4 tok/s, full 262k depth sweep (~246 s);
+  variant benchmark rows 92–94 updated to match. Qwen4 was restored on `a1`.
 - `granite-guardian-4-1-8b-gguf-q8-0` refusal (11,593,233,472 B) is exact:
   8,908,878,912 weights + 2,684,354,560 f16 KV at 16K context. Not a bug.
 - `d1-2b` refusal was `specialist_owned_config` (existing on-demand occupant),
@@ -252,6 +259,28 @@ all cleaned up):
   `""`, declared bytes baseline, GTT/MemAvailable back to baseline, Qwen4 on
   `a1`, temp admin key revoked.
 
+### Two-option retest after re-profile (2026-12-17)
+
+Same 9-case reader suite, temporary always-on occupant on `s3` for each,
+same host/Qwen4 baseline, cleaned up after each:
+
+| Metric | `lfm3-1-7b` | `gemma4-e4b-qat` |
+|---|---:|---:|
+| Load | 1.60 s | 4.11 s |
+| GTT delta | 5,161,525,248 B (4.81 GiB) | 7,314,825,216 B (6.81 GiB) |
+| MemAvailable drop | 5,401,174,016 B (5.03 GiB) | 6,685,421,568 B (6.23 GiB) |
+| Process VmRSS | 175–273 MB | 231–380 MB |
+| Direct prefill | 3,348 tok/s | 2,243 tok/s |
+| Direct decode | 145.0 tok/s | 61.3 tok/s |
+| Basic warm p50 | 0.24 s | 0.58 s |
+| 9-case p50 / max | 0.34 s / 0.95 s | 0.89 s / 1.67 s |
+| Substance accuracy | 9/9 | 9/9 |
+| Strict verbatim quote | 8/9 (Japanese `他の` vs `その他`) | 9/9 |
+
+`lfm3-1-7b` uses ~30% less GTT memory and is ~2.3× faster; `gemma4-e4b-qat`
+kept exact quotes in the Japanese case where `lfm3-1-7b` drifted one word.
+Both await operator choice before promotion.
+
 ### Batch 7 — promotion checklist
 
 - [x] Batch 3 latency explanation resolved (warm-up; warmed p50 ~0.57 s on every path).
@@ -259,7 +288,7 @@ all cleaned up):
 - [x] Batch 6 end-to-end Smith `web_fetch` through the dedicated occupant verified.
 - [~] Batch 5 failure semantics verified except the 502 vs 503 pool-error code decision.
 - [ ] Explicit memory declaration chosen (~6 GiB for lfm3-1-7b; ~7 GiB for gemma4-e4b-qat).
-- [ ] Fix profiler incremental-memory measurement and re-profile/clear stale LFM3 profile + benchmark rows.
+- [x] Fix profiler incremental-memory measurement and re-profile `lfm3-1-7b` (2026-12-17).
 - [ ] Smith settings UI field for `smith.web.reader_model` (or documented `forge config` operator path).
 - [ ] Operator approval to keep dedicated always-on reader occupant enabled
       and set `smith.web.reader_model = gemma4-e4b-qat` in production.
