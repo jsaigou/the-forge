@@ -348,14 +348,13 @@ Both await operator choice before promotion.
   arch `lfm3`, 286 tensors / 263 weights (118 quantised, 145 kept), **about 2.45 GiB would be written**
   (fork docs: IQ8R 2.5 GiB/2.6 GB vs bf16 3.8 GiB/4.1 GB). Recipe lives at
   `~/radiance-test/port/ws-int/data/recipes/lfm3-1.7b-iq8r.recipe` on ForgeHost.
-- **Not built, loaded or benchmarked.** No Radiance LFM3 timing/quality exists. The IQ8R container is
-  ~2.4x the weight bytes of our 1.1 GB Q4_K_M GGUF, so no decode gain is expected on this APU; prefill
-  might benefit, but only an A/B on a scratch slot (same 21-case suite + timings + memory, not production
-  `s3`) can decide. The reader remains on llama.cpp (smaller, faster, tested); local
-  `/home/testuser/Documents/repo/radiance-fork` is on the 1.17 `upstream-picks` branch and lacks the plugin
-  files — use `port-s5-import` or `radiance-2x-241`.
+- **Initially not built/loaded (plan-only); then tested 2026-12-17 — see the measured section below.**
+  The IQ8R container is ~2.4x the weight bytes of our 1.1 GB Q4_K_M GGUF; the measured A/B confirmed
+  prefill ~1.8x faster, decode ~0.8x slower, and the **operator decision is to stay on llama.cpp**.
+  Local `/home/testuser/Documents/repo/radiance-fork` is on the 1.17 `upstream-picks` branch and lacks the
+  plugin files — use `port-s5-import` or `radiance-2x-241` if ever revisited.
 
-### Radiance LFM3 variant — converted and A/B tested, not adopted (2026-12-17)
+### Radiance LFM3 variant — converted and A/B tested; decision: stay on llama.cpp (2026-12-17)
 
 Tested the Radiance variant of the text reader on a scratch server (port 8230), with
 production `s3`/`a1` untouched. Artifacts on ForgeHost: `/home/testuser/radiance-test/lfm3-rad/`
@@ -409,13 +408,14 @@ service is left running.
   run agreed on accuracy (Radiance 21/21 strict, llama 20/21) and showed Radiance 3/3
   concurrent in 2.44 s vs llama 3/3 in 1.49 s, sustained 20/20 at p50 0.82 s with GTT
   delta 0 and RSS +1.08 MB (llama sustained 20/20 p50 0.50 s).
-- **Decision:** not adopted; keep the standard reader on llama.cpp b12922 Vulkan build 31
-  (`lfm3-1-7b` on `s3`). Radiance's prefill gain does not help the short reader calls
-  (decode-dominated), suite latency is ~18% slower, and it uses ~0.6 GB more GTT / ~1.3 GB
-  more MemAvailable and 2.4× the disk. Revisit only if reader prompts become large-document
-  prefill-dominated, or if a tuned Radiance build (i8 KV, newer kernels) closes the decode
-  gap. Cleanup: scratch process stopped and memory returned (GTT 85.4→91.2 GB while loaded,
-  85.4 GB after); `s3` reader still healthy on 8102, Qwen4 on `a1`.
+- **Decision (operator, 2026-12-17): stay on llama.cpp.** Keep the standard reader on llama.cpp
+  b12922 Vulkan build 31 (`lfm3-1-7b` on `s3`). Radiance's prefill gain does not help the short
+  reader calls (decode-dominated), suite latency is ~18% slower, and it uses ~0.6 GB more GTT /
+  ~1.3 GB more MemAvailable and 2.4× the disk. The Radiance LFM3 variant is closed for the reader;
+  only revisit if reader prompts become large-document prefill-dominated, or a tuned Radiance build
+  (i8 KV, newer kernels) closes the decode gap. Cleanup: scratch process stopped and memory
+  returned (GTT 85.4→91.2 GB while loaded, 85.4 GB after); `s3` reader still healthy on 8102,
+  Qwen4 on `a1`.
 
 ### Batch 7 — promotion checklist
 
@@ -428,3 +428,4 @@ service is left running.
 - [x] Smith settings UI field for `smith.web.reader_model` (Settings → Smith → Web research; inherit option + visible local configs; en/ja; v0.8.41).
 - [x] Operator approval to promote after expanded round; `lfm3-1-7b` set as standard reader (always-on occupant + `smith.web.reader_model`).
 - [x] Rollback: clear `smith.web.reader_model`, then disable/delete the `lfm3-1-7b` occupant, verify `s3`/declared/Qwen4.
+- [x] Radiance LFM3 variant evaluated and declined; operator decision 2026-12-17: stay on llama.cpp b12922 Vulkan build 31.

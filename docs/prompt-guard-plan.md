@@ -78,7 +78,7 @@ is changed; LibreChat/OpenCode remain compatible.
   probe it got 3/4 (missed the camouflaged-injection sentence, grading it high
   and mislabelling the flag) at ~0.4s/request. Decision: keep the optional LLM
   guard **off**; deterministic `internal/guard` stays the primary screen.
-- [~] Reader model benchmark and selection, dedicated specialist-slot plan
+- [x] Reader model benchmark and selection, dedicated specialist-slot plan
   with declared memory; 5 s guard ceiling and lookup latency separate.
   **Result 2026-12-16:** `gemma4-e4b-qat` on a3 answered 4/4 reader cases
   (injection refusal, grounded quote, no-answer refusal, fact extraction),
@@ -103,8 +103,12 @@ is changed; LibreChat/OpenCode remain compatible.
   pooled-config pool errors now stable 503 (`specialist_unavailable` /
   `specialist_pool_full`), other LFM3 profiles re-profiled incrementally, and
   restart check passed (same pool PID, reader persisted, Qwen4 intact).
-  Dedicated always-on reader tests and plan: `docs/reader-always-on-test-plan.md`
-  (Batches 0–2 done 2026-12-16).
+  **2026-12-17 Radiance variant:** converted LFM3-1.7B to a 2.46 GiB IQ8R
+  container and A/B tested on scratch port 8230 — prefill ~1.8× faster but
+  decode ~0.8× slower, 21-case suite p50 0.86 s vs 0.73 s, slightly more
+  memory; **operator decision: stay on llama.cpp**, variant closed for the
+  reader. Dedicated always-on reader tests and plan:
+  `docs/reader-always-on-test-plan.md` (Batches 0–7 done 2026-12-16/17).
 - [x] Reader `web_fetch(url, question)` extraction call (separate no-tools
   call), bounded source/answer/quotes, citations; `web:true` uses same path.
   Reader model setting `smith.web.reader_model` exposed in Smith settings API
