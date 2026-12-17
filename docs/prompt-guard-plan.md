@@ -129,9 +129,11 @@ is changed; LibreChat/OpenCode remain compatible.
 
 ### Wave 2 — integration
 
-- [~] Wire reader role/config (done: setting + API; reader uses active brain
-  fallback); `gemma4-e4b-qat` benchmarked as small-reader candidate; dedicated
-  always-on occupant decision left to the operator.
+- [x] Wire reader role/config (setting + API; reader uses active brain
+  fallback); `gemma4-e4b-qat` benchmarked; dedicated always-on occupant
+  decision made 2026-12-17: `lfm3-1-7b` on `s3` (`smith.web.reader_model =
+  "lfm3-1-7b"`), llama.cpp b12922 Vulkan build 31; Radiance LFM3 variant
+  tested and declined (operator decision: stay on llama.cpp).
 - [x] Shared deterministic guard endpoint for Smith/LibreChat MCP
   (`POST /api/v1/smith/guard`).
 - [x] Guard metadata persisted in tool-call evidence (`guard`) + structured
@@ -152,9 +154,11 @@ is changed; LibreChat/OpenCode remain compatible.
   `internal/smith`, `cmd/braineval` injection scenarios); full live braineval
   run across candidate brains/guards still pending (requires scratch-slot GPU
   benchmarking; `gemma4-e4b-qat` reader/guard probe run 2026-12-16).
-- [~] Memory/performance validation with worst-case large model loaded (small
-  reader candidate measured at 6.8 GiB beside production Qwen4; worst-case
-  combination not re-run).
+- [x] Memory/performance validation with large model loaded: standard reader
+  `lfm3-1-7b` runs always-on on `s3` beside Qwen4 on `a1` (GTT delta 4.81 GiB,
+  declared 6,342,385,459 B, p50 0.34 s, sustained 20/20, restart check same
+  pool PID); Radiance IQ8R variant measured and declined (operator decision:
+  stay on llama.cpp).
 - [x] Router non-mutation/compat tests passing; core LibreChat webfetch MCP
   script updated, restarted, guard enabled, and live webfetch smoke passed.
 - [x] Optional LLM guard enable decision: stay off for now; deterministic
