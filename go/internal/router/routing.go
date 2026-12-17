@@ -605,11 +605,11 @@ func finishChain(chain []*Backend) {
 // use resolvedBody for every subsequent step (mutateBody, tryBackends),
 // never its own original body, or a forced default silently never reaches
 // the upstream request. Found live while table-testing this exact sprint.
-func (s *Server) catalogChain(ctx context.Context, model string, requestedBy string, body map[string]any) (chain []*Backend, handled bool, errMsg string, reason sched.RefusalReason, resolvedBody map[string]any) {
+func (s *Server) catalogChain(ctx context.Context, model string, requestedBy string, body map[string]any) (chain []*Backend, handled bool, errMsg string, reason sched.RefusalReason, resolvedBody map[string]any, poolErr error) {
 	resolvedBody = body
 	sc := s.deps.StoreCatalog
 	if sc == nil {
-		return nil, false, "", "", resolvedBody
+		return nil, false, "", "", resolvedBody, nil
 	}
 	// loadName is the catalog config name actually loaded/scheduled — model
 	// itself when requested directly, or the target config's own name when
@@ -621,7 +621,7 @@ func (s *Server) catalogChain(ctx context.Context, model string, requestedBy str
 	loadName := model
 	if err != nil {
 		if !errors.Is(err, store.ErrNotFound) {
-			return nil, true, "catalog lookup failed: " + err.Error(), "", resolvedBody
+			return nil, true, "catalog lookup failed: " + err.Error(), "", resolvedBody, nil
 		}
 		// Not a direct config name — try a model alias: a wire-visible name
 		// mapped to a real config plus request fields FORCED onto the body
@@ -639,15 +639,15 @@ func (s *Server) catalogChain(ctx context.Context, model string, requestedBy str
 				cfg = vcfg
 				loadName = vcfg.Name
 			} else {
-				return nil, false, "", "", resolvedBody // genuinely unknown name — not handled
+				return nil, false, "", "", resolvedBody, nil // genuinely unknown name — not handled
 			}
 		} else {
 			if alias.Visibility == "hidden" {
-				return nil, false, "", "", resolvedBody
+				return nil, false, "", "", resolvedBody, nil
 			}
 			target, terr := sc.GetConfig(ctx, alias.ConfigID)
 			if terr != nil {
-				return nil, true, "alias " + model + ": target config lookup failed: " + terr.Error(), "", resolvedBody
+				return nil, true, "alias " + model + ": target config lookup failed: " + terr.Error(), "", resolvedBody, nil
 			}
 			cfg = target
 			loadName = target.Name
@@ -655,7 +655,7 @@ func (s *Server) catalogChain(ctx context.Context, model string, requestedBy str
 		}
 	}
 	if cfg.Visibility == "hidden" {
-		return nil, false, "", "", resolvedBody
+		return nil, false, "", "", resolvedBody, nil
 	}
 
 	// One owner (ADR-0022): a config the specialist pool hosts is served by the pool, never by an LLM slot. The pool loads it on demand (or it
@@ -671,21 +671,21 @@ func (s *Server) catalogChain(ctx context.Context, model string, requestedBy str
 			return []*Backend{{
 				Name: loadName, Kind: "foundry_slot", Port: tg.Port, Done: tg.Finish,
 				ReasoningEffortDefault: cfg.ReasoningEffortDefault, ChatTemplateCaps: cfg.EffectiveChatTemplateCaps(),
-			}}, true, "", "", resolvedBody
+			}}, true, "", "", resolvedBody, nil
 		case !errors.Is(perr, specialist.ErrNoMatch):
-			return nil, true, perr.Error(), "", resolvedBody
+			return nil, true, perr.Error(), "", resolvedBody, perr
 		}
 	}
 
 	scd := s.deps.Sched
 	if scd == nil {
-		return nil, true, "scheduler not wired", "", resolvedBody
+		return nil, true, "scheduler not wired", "", resolvedBody, nil
 	}
 	loadCtx, cancel := context.WithTimeout(ctx, s.cfg().ensureLoadedTimeout())
 	defer cancel()
 
 	if b := s.trySubstitute(loadCtx, cfg, resolvedBody, requestedBy); b != nil {
-		return []*Backend{b}, true, "", "", resolvedBody
+		return []*Backend{b}, true, "", "", resolvedBody, nil
 	}
 
 	ticket, err := scd.EnsureLoaded(loadCtx, sched.EnsureRequest{
@@ -703,22 +703,22 @@ func (s *Server) catalogChain(ctx context.Context, model string, requestedBy str
 		// eligible, so this path is a genuine second, independent attempt,
 		// not a retry of the same decision.
 		if b := s.trySubstituteAfterFailure(loadCtx, cfg, resolvedBody); b != nil {
-			return []*Backend{b}, true, "", "", resolvedBody
+			return []*Backend{b}, true, "", "", resolvedBody, nil
 		}
 		msg := "load failed"
 		if err != nil {
 			msg = err.Error()
 		}
-		return nil, true, msg, scd.LoadStatus(loadName).Reason, resolvedBody
+		return nil, true, msg, scd.LoadStatus(loadName).Reason, resolvedBody, nil
 	}
 	port := s.deps.Slots[ticket.TargetSlot]
 	if port == 0 {
-		return nil, true, "no port configured for slot " + ticket.TargetSlot, "", resolvedBody
+		return nil, true, "no port configured for slot " + ticket.TargetSlot, "", resolvedBody, nil
 	}
 	return []*Backend{{
 		Name: loadName, Kind: "foundry_slot", Port: port,
 		ReasoningEffortDefault: cfg.ReasoningEffortDefault, ChatTemplateCaps: cfg.EffectiveChatTemplateCaps(),
-	}}, true, "", "", resolvedBody
+	}}, true, "", "", resolvedBody, nil
 }
 
 // mergeForcedDefaults shallow-copies body and overwrites it with every key

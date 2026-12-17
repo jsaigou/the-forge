@@ -134,12 +134,16 @@ func (s *Server) systemOne(w http.ResponseWriter, r *http.Request) {
 		},
 	})
 
-	catChain, handled, errMsg, loadReason, _ := s.catalogChain(ctx, model, requestedByHeader(r), body)
+	catChain, handled, errMsg, loadReason, _, poolErr := s.catalogChain(ctx, model, requestedByHeader(r), body)
 	switch {
 	case handled && catChain != nil:
 		defer finishChain(catChain)
 		s.tryBackends(ctx, w, r, model, body, catChain, 0, cl)
 	case handled:
+		if poolErr != nil {
+			s.writePoolConfigError(ctx, w, model, poolErr)
+			return
+		}
 		resp := map[string]string{
 			"error":   "catalog_load_failed",
 			"model":   model,

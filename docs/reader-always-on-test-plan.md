@@ -310,14 +310,36 @@ Both await operator choice before promotion.
   `a1`, temp keys/conversation cleaned up. One-word Japanese quote drift is
   accepted; Smith's quote filter drops non-verbatim quotes.
 
+### Post-promotion follow-ups — done 2026-12-17 (v0.8.41)
+
+- **Restart check:** daemon restart adopted `lfm3-1-7b` on `s3` with the same
+  MainPID (`346957`), `policy=always_on`, `smith.web.reader_model` persisted,
+  Qwen4 on `a1` untouched.
+- **UI field:** Settings → Smith → Web research now has a "Web page reader
+  model" selector (inherit active brain + visible local configs, en/ja,
+  searchable registry entry) and saves via `smith.web.reader_model`.
+- **503 mapping:** unavailable pooled catalog configs now return HTTP 503
+  `specialist_unavailable` (or `specialist_pool_full` + Retry-After) instead of
+  502 `catalog_load_failed`; live probe while `s3` was stopped returned 503
+  `specialist_unavailable` (`model: lfm3-1-7b`), supervisor recovered the unit,
+  next request 200. Unit tests cover chat + systemone paths.
+- **Other LFM3 re-profiles (incremental profiler):**
+  - `lfm3-omni-2b`: 14,111,595,724 → **5,683,533,004 B**; decode 155.8, prefill 5,199; benchmarks 95–97.
+  - `lfm3-vl-2b`: 13,057,250,304 → **4,848,597,196 B**; decode 147.5, prefill 5,230; benchmarks 98–100.
+  - `lfm3-audio-2b`: 13,290,409,574 → **5,085,803,520 B**; decode 157.0, prefill 5,178; benchmarks 101–103.
+  Qwen4 restored on `a1`; reader occupant stayed running on `s3`.
+- **Deploy:** `v0.8.41-reader-ui-pool503-cadbdfba`; backups
+  `/var/lib/forge/forge.db.bak-20261217-205721` and
+  `/opt/forge/forge.bak-20261217-205721-before-reader-ui-pool503`.
+
 ### Batch 7 — promotion checklist
 
 - [x] Batch 3 latency explanation resolved (warm-up; warmed p50 ~0.57 s on every path).
 - [x] Batch 4 cold boot/restart persistence verified.
 - [x] Batch 6 end-to-end Smith `web_fetch` through the dedicated occupant verified.
-- [~] Batch 5 failure semantics verified except the 502 vs 503 pool-error code decision.
+- [x] Batch 5 failure semantics verified including stable 503 pool-error mapping.
 - [x] Explicit memory declaration chosen: 6,342,385,459 B (re-profiled `lfm3-1-7b` safe memory).
 - [x] Fix profiler incremental-memory measurement and re-profile `lfm3-1-7b` (2026-12-17).
-- [ ] Smith settings UI field for `smith.web.reader_model` (or documented `forge config` operator path).
+- [x] Smith settings UI field for `smith.web.reader_model` (Settings → Smith → Web research; inherit option + visible local configs; en/ja; v0.8.41).
 - [x] Operator approval to promote after expanded round; `lfm3-1-7b` set as standard reader (always-on occupant + `smith.web.reader_model`).
 - [x] Rollback: clear `smith.web.reader_model`, then disable/delete the `lfm3-1-7b` occupant, verify `s3`/declared/Qwen4.

@@ -476,6 +476,7 @@
       "input_label": "監視するビルドキーワード"
     },
     "web": {
+      "reader_model_inherit": "— 現在のブレインに従う —",
       "direct_note": "(順序に関わらず常に最後に試行)",
       "customsearch_note": "(SearxNG互換のGET ?q=エンドポイント)",
       "customfetch_note": "(GET ?url=テキストプロキシ)",
@@ -1425,6 +1426,10 @@
     "smith.web.cache_ttl": {
       "label": "Web結果を再利用する期間",
       "help": "検索または取得の結果を、smithが再取得するまで再利用する期間です。"
+    },
+    "smith.web.reader_model": {
+      "label": "Webページ読み取りモデル",
+      "help": "ツールなしの個別 web_fetch リーダーとWeb調査のページ抽出に使うモデルです。空欄ならsmithの現在のブレインを使います。専用の常時オンモデルにすると、ページ読み取りをブレインから切り離せます。"
     },
     "smith.web.enabled": {
       "label": "ウェブ調査を有効化",

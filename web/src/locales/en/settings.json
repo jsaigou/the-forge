@@ -481,6 +481,7 @@
       "input_label": "Build keyword to watch"
     },
     "web": {
+      "reader_model_inherit": "— inherit active brain —",
       "direct_note": "(always tried last, regardless of order)",
       "customsearch_note": "(SearxNG-compatible GET ?q= endpoint)",
       "customfetch_note": "(GET ?url= text proxy)",
@@ -1441,6 +1442,10 @@
     "smith.web.cache_ttl": {
       "label": "Reuse web results for",
       "help": "How long a search or fetch result is reused before smith fetches it again."
+    },
+    "smith.web.reader_model": {
+      "label": "Web page reader model",
+      "help": "Model used for the separate no-tools web_fetch reader and web-research page extraction. Leave blank to inherit smith's active brain; a dedicated always-on engine keeps page reading off the brain model."
     },
     "smith.web.enabled": {
       "label": "Web research enabled",

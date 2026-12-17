@@ -186,7 +186,7 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var chain []*Backend
-	catChain, handled, errMsg, loadReason, resolvedBody := s.catalogChain(ctx, model, requestedBy, body)
+	catChain, handled, errMsg, loadReason, resolvedBody, poolErr := s.catalogChain(ctx, model, requestedBy, body)
 	switch {
 	case handled && catChain != nil:
 		defer finishChain(catChain)
@@ -197,6 +197,10 @@ func (s *Server) chatCompletions(w http.ResponseWriter, r *http.Request) {
 		// comment on why the caller must switch to it explicitly here).
 		body = resolvedBody
 	case handled:
+		if poolErr != nil {
+			s.writePoolConfigError(ctx, w, model, poolErr)
+			return
+		}
 		body := map[string]string{
 			"error":   "catalog_load_failed",
 			"model":   model,

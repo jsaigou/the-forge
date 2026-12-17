@@ -426,6 +426,7 @@ function WebResearchCard({ canAdmin }: { canAdmin: boolean }) {
   const g = useSettingsGroup(cfg.data, update);
   const status = useSmithStatus();
   const probe = useSmithWebProbe();
+  const configs = useCatalogConfigs();
 
   if (cfg.isError || !g.active) {
     return (
@@ -439,6 +440,7 @@ function WebResearchCard({ canAdmin }: { canAdmin: boolean }) {
   }
   const active = g.active;
   const webCfg = active.web;
+  const visibleConfigs = (configs.data ?? []).filter((c) => c.visibility !== "hidden");
 
   function setWeb(patch: Partial<SmithWebSettings>) {
     g.setField("web", { ...webCfg, ...patch });
@@ -477,6 +479,28 @@ function WebResearchCard({ canAdmin }: { canAdmin: boolean }) {
         </label>
         <div className="sm-note-lead">
           {fieldHelp(t, F["smith.web.enabled"])}
+        </div>
+
+        <div id="smith-web-reader-model" className="sm-mb-lg">
+          <label className="form-row">
+            <span>{fieldLabel(t, F["smith.web.reader_model"])}</span>
+            <select
+              value={active.web_reader_model}
+              disabled={!canAdmin}
+              onChange={(e) => g.setField("web_reader_model", e.target.value)}
+            >
+              <option value="">{t("smith.web.reader_model_inherit")}</option>
+              {visibleConfigs.map((c) => (
+                <option key={`reader-${c.id}`} value={c.name}>{c.name}</option>
+              ))}
+              {active.web_reader_model && !visibleConfigs.some((c) => c.name === active.web_reader_model) && (
+                <option value={active.web_reader_model}>{active.web_reader_model}</option>
+              )}
+            </select>
+          </label>
+          <div className="sm-note-lead">
+            {fieldHelp(t, F["smith.web.reader_model"])}
+          </div>
         </div>
 
         <div id="smith-web-order" className="sm-mb-lg">

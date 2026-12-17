@@ -2837,6 +2837,7 @@ export interface SmithWebSettings {
 
 export interface SmithSettings {
   model: string;
+  web_reader_model: string;
   handoff_offerings: number[];
   brain_chain: string[];
   build_refresh_watchlist: string[];

@@ -99,7 +99,10 @@ is changed; LibreChat/OpenCode remain compatible.
   strict quotes, p50 0.34 s, stable 20-request sustain; **promoted** as the
   standard reader — always-on occupant `lfm3-1-7b` on `s3` (declared
   6,342,385,459 B) and `smith.web.reader_model = "lfm3-1-7b"`, running on
-  llama.cpp b12922 Vulkan build 31.
+  llama.cpp b12922 Vulkan build 31. Follow-ups (v0.8.41): settings UI field,
+  pooled-config pool errors now stable 503 (`specialist_unavailable` /
+  `specialist_pool_full`), other LFM3 profiles re-profiled incrementally, and
+  restart check passed (same pool PID, reader persisted, Qwen4 intact).
   Dedicated always-on reader tests and plan: `docs/reader-always-on-test-plan.md`
   (Batches 0–2 done 2026-12-16).
 - [x] Reader `web_fetch(url, question)` extraction call (separate no-tools

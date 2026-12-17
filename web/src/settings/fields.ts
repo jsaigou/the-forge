@@ -547,6 +547,18 @@ export const SMITH_FIELDS: SettingRecord[] = [
     input: "toggle",
   },
   {
+    id: "smith.web.reader_model",
+    kind: "landmark",
+    section: "smith",
+    card: "web",
+    label: "Web page reader model",
+    help: "Model used for the separate no-tools web_fetch reader and web-research page extraction. Leave blank to inherit smith's active brain; a dedicated always-on engine keeps page reading off the brain model.",
+    keywords: ["smith", "web", "reader", "model", "fetch", "extract"],
+    storeKey: "smith.web.reader_model",
+    apply: "live",
+    anchor: "smith-web-reader-model",
+  },
+  {
     id: "smith.web.provider_order",
     kind: "landmark",
     section: "smith",

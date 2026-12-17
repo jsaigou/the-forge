@@ -289,16 +289,43 @@ func TestPool_PooledCatalogConfigTouchesAgainWhenTheRequestFinishes(t *testing.T
 	}
 }
 
-// A pool that cannot place the member answers with its own plain reason, not a scheduler error.
+// A pool that cannot place the member answers with ADR-0022's stable 503 codes, not a scheduler error.
 func TestPool_PooledCatalogConfigReportsThePoolsReason(t *testing.T) {
 	e := newD1Env(t)
 	e.srv.deps.Specialists = &fakePool{configErr: &specialist.PoolFullError{Occupant: "d1-member", Holders: []string{"s1 a (always_on, running)"}, RetryAfter: 20 * time.Second}}
 	rec := e.post("/v1/systemone", `{"model":"d1-test",`+oneQuestion+`}`)
-	if rec.Code == 200 || !strings.Contains(rec.Body.String(), "specialist pool is full") {
-		t.Fatalf("got %d %s", rec.Code, rec.Body)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("got %d %s, want 503", rec.Code, rec.Body.String())
+	}
+	if rec.Header().Get("Retry-After") != "20" {
+		t.Errorf("Retry-After = %q, want 20", rec.Header().Get("Retry-After"))
+	}
+	got := errCode(t, rec)
+	if got["error"] != "specialist_pool_full" || !strings.Contains(rec.Body.String(), "specialist pool is full") {
+		t.Errorf("body = %v, want specialist_pool_full with pool reason", got)
+	}
+	if got["model"] != "d1-test" {
+		t.Errorf("model = %v, want d1-test", got["model"])
 	}
 	if e.calls() != 0 || atomic.LoadInt32(e.loads) != 0 {
 		t.Error("a pool refusal fell through to an LLM slot")
+	}
+}
+
+// A failed/stopped/disabled pooled member is a stable 503 specialist_unavailable with no LLM fallback.
+func TestPool_PooledCatalogConfigUnavailableReturns503(t *testing.T) {
+	e := newD1Env(t)
+	e.srv.deps.Specialists = &fakePool{configErr: &specialist.UnavailableError{Occupant: "d1-member", Reason: "failed: exited 1"}}
+	rec := e.post("/v1/systemone", `{"model":"d1-test",`+oneQuestion+`}`)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("got %d %s, want 503", rec.Code, rec.Body.String())
+	}
+	got := errCode(t, rec)
+	if got["error"] != "specialist_unavailable" || !strings.Contains(got["message"].(string), "failed: exited 1") {
+		t.Errorf("body = %v, want specialist_unavailable with member reason", got)
+	}
+	if e.calls() != 0 || atomic.LoadInt32(e.loads) != 0 {
+		t.Error("an unavailable pool member fell through to an LLM slot")
 	}
 }
 
@@ -353,5 +380,22 @@ func TestPool_PooledCatalogConfigStreamingChatHoldsAndReleasesLease(t *testing.T
 	}
 	if e.calls() != 0 || atomic.LoadInt32(e.loads) != 0 {
 		t.Errorf("pooled streaming chat fell through to LLM slot or scheduler (calls=%d loads=%d)", e.calls(), atomic.LoadInt32(e.loads))
+	}
+}
+
+// Chat to an unavailable pooled catalog config gets the stable 503 specialist_unavailable shape too (not 502 catalog_load_failed).
+func TestPool_PooledCatalogConfigChatUnavailableReturns503(t *testing.T) {
+	e := newD1Env(t)
+	e.srv.deps.Specialists = &fakePool{configErr: &specialist.UnavailableError{Occupant: "chat-member", Reason: "unit is inactive/dead"}}
+	rec := e.post("/v1/chat/completions", `{"model":"chat-test","messages":[{"role":"user","content":"hi"}]}`)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("got %d %s, want 503", rec.Code, rec.Body.String())
+	}
+	got := errCode(t, rec)
+	if got["error"] != "specialist_unavailable" || got["model"] != "chat-test" {
+		t.Errorf("body = %v, want specialist_unavailable for chat-test", got)
+	}
+	if e.calls() != 0 || atomic.LoadInt32(e.loads) != 0 {
+		t.Error("an unavailable chat pool member fell through to an LLM slot")
 	}
 }

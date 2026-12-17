@@ -161,6 +161,31 @@ func (s *Server) viaPool(ctx context.Context, w http.ResponseWriter, r *http.Req
 	return true
 }
 
+// writePoolConfigError maps a specialist-pool refusal for a pooled catalog config onto the same stable 503
+// codes ADR-0022 decision 7 uses for function routes (specialist_pool_full / specialist_unavailable). The
+// message keeps the underlying error detail so consumers can see why the member could not answer.
+func (s *Server) writePoolConfigError(ctx context.Context, w http.ResponseWriter, model string, err error) {
+	var full *specialist.PoolFullError
+	var unavail *specialist.UnavailableError
+	switch {
+	case errors.As(err, &full):
+		body := map[string]any{"error": errCodePoolFull, "model": model, "holders": full.Holders, "message": full.Error()}
+		if full.RetryAfter > 0 {
+			secs := int((full.RetryAfter + time.Second - 1) / time.Second)
+			w.Header().Set("Retry-After", strconv.Itoa(secs))
+			body["retry_after_s"] = secs
+		}
+		s.auditOutcome(ctx, model, "error", "catalog_config:"+errCodePoolFull)
+		writeJSON(w, http.StatusServiceUnavailable, body)
+	case errors.As(err, &unavail):
+		s.auditOutcome(ctx, model, "error", "catalog_config:"+errCodeUnavailable)
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": errCodeUnavailable, "model": model, "message": unavail.Error()})
+	default:
+		s.auditOutcome(ctx, model, "error", "catalog_config:pool_error")
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": errCodeUnavailable, "model": model, "message": err.Error()})
+	}
+}
+
 func (s *Server) writePoolError(ctx context.Context, w http.ResponseWriter, function string, err error) {
 	var full *specialist.PoolFullError
 	var unavail *specialist.UnavailableError
