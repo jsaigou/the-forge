@@ -419,9 +419,8 @@ func (c *conf) laneLimit(t *testing.T, name string) {
 		}
 	}()
 	for i := 0; i < max; i++ {
-		ws := c.rawStart(t, name, nil)
-		open = append(open, ws)
-		c.expectReady(t, ws)
+		// Lanes of earlier subtests whose sockets were dropped without a close message may still be held for a moment.
+		open = append(open, c.startWhenFree(t, name, 3*time.Second))
 	}
 	over := c.rawStart(t, name, nil)
 	if code := c.expectError(t, over); code != "session_limit" {
@@ -432,17 +431,29 @@ func (c *conf) laneLimit(t *testing.T, name string) {
 
 	open[0].Close() // abrupt drop, no close message
 	open = open[1:]
-	deadline := time.Now().Add(3 * time.Second)
+	open = append(open, c.startWhenFree(t, name, 3*time.Second))
+}
+
+// startWhenFree starts a session and returns its socket once the engine answers ready, retrying while it answers that no lane is free: a lane's life
+// is its socket's life, but the engine notices a dropped socket a moment later.
+func (c *conf) startWhenFree(t *testing.T, name string, within time.Duration) *websocket.Conn {
+	t.Helper()
+	deadline := time.Now().Add(within)
 	for {
 		ws := c.rawStart(t, name, nil)
 		m, err := recvMsg(ws)
 		if err == nil && m.Text && strings.Contains(string(m.Data), `"ready"`) {
-			open = append(open, ws)
-			return
+			return ws
 		}
 		ws.Close()
+		if err != nil {
+			t.Fatalf("waiting for ready: %v", err)
+		}
+		if !m.Text || !strings.Contains(string(m.Data), `"session_limit"`) {
+			t.Fatalf("expected ready, got text=%v %q", m.Text, truncate(m.Data))
+		}
 		if time.Now().After(deadline) {
-			t.Fatalf("lane was not released within 3 s of the socket dropping")
+			t.Fatalf("no lane became free within %s", within)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
