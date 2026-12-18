@@ -93,6 +93,27 @@ func migrationVersion(name string) (int, error) {
 	return strconv.Atoi(base[:idx])
 }
 
+// appliedVersions is the set of versions recorded in schema_migrations.
+func appliedVersions(db *sql.DB) (map[int]bool, error) {
+	rows, err := db.Query(`SELECT version FROM schema_migrations`)
+	if err != nil {
+		return nil, fmt.Errorf("read applied versions: %w", err)
+	}
+	defer func() { _ = rows.Close() }() // read only; a failure to read is reported by rows.Err below
+	applied := map[int]bool{}
+	for rows.Next() {
+		var v int
+		if err := rows.Scan(&v); err != nil {
+			return nil, fmt.Errorf("read applied versions: %w", err)
+		}
+		applied[v] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read applied versions: %w", err)
+	}
+	return applied, nil
+}
+
 // migrate applies embedded migrations, in version order, that are newer than
 // the recorded schema version. Each migration runs in one transaction.
 func migrate(db *sql.DB) error {
@@ -117,6 +138,19 @@ func migrate(db *sql.DB) error {
 		return err
 	}
 	sort.Strings(names)
+
+	// The "version <= current" skip below has one silent failure mode: a migration file that is older than the recorded schema version but was
+	// never applied (authored late with a low number, or a hand-edited database) runs on a fresh install and never on this one, so the two
+	// schemas diverge with no error. Name every such file loudly; fixing it means shipping the change under a new, highest number.
+	applied, err := appliedVersions(db)
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		if v, verr := migrationVersion(name); verr == nil && v <= current && !applied[v] {
+			log.Printf("store: WARNING migration %s (version %d) is older than the recorded schema version %d but was never applied; it is skipped, so this database differs from a fresh install", name, v, current)
+		}
+	}
 
 	for _, name := range names {
 		version, err := migrationVersion(name)

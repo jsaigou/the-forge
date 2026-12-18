@@ -101,10 +101,11 @@ func scanCompressorSample(rows compressorScanner) (CompressorSampleRow, error) {
 	var s CompressorSampleRow
 	var ts int64
 	var up int64
-	var mainPID sql.NullInt64
-	if err := rows.Scan(&s.Service, &ts, &s.ProxyID, &up, &mainPID, &s.RSSBytes, &s.NRestarts); err != nil {
+	var mainPID, rss sql.NullInt64 // rss_bytes is a nullable column: one NULL row must not fail the whole read
+	if err := rows.Scan(&s.Service, &ts, &s.ProxyID, &up, &mainPID, &rss, &s.NRestarts); err != nil {
 		return CompressorSampleRow{}, err
 	}
+	s.RSSBytes = rss.Int64
 	s.TS = time.Unix(ts, 0).UTC()
 	s.Up = up != 0
 	if mainPID.Valid {
