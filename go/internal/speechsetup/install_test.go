@@ -109,8 +109,8 @@ func TestInstall_BuildsInStagingThenMovesIntoPlaceAndIsIdempotent(t *testing.T) 
 	if got := h.r.Check(h.in.Root); len(got) != 0 {
 		t.Fatalf("not complete: %+v", got)
 	}
-	if exists(path.Join(h.in.Root, stagingName, "toy")) || exists(path.Join(h.in.Root, "toy", builtMark)) || exists(path.Join(h.in.Root, "toy", triedMark)) {
-		t.Error("staging and its marks must not remain")
+	if exists(path.Join(h.in.Root, stagingName, "toy")) || exists(path.Join(h.in.Root, "toy", triedMark)) || !exists(path.Join(h.in.Root, "toy", builtMark)) {
+		t.Error("staging and the trial mark must not remain, and the build record must go live")
 	}
 	// Again: adopted, nothing built or fetched.
 	if out = h.must(""); !out.Adopted || out.Activated || len(h.commands) != 0 || h.trials != 0 || len(h.served) != 0 {
@@ -384,5 +384,16 @@ func TestPackageTool(t *testing.T) {
 		if got := packageTool(release); got != want {
 			t.Errorf("%s: %q, want %q", strconv.Quote(release), got, want)
 		}
+	}
+}
+
+func TestInstall_AnEngineBuiltFromAnotherLockIsNotAdopted(t *testing.T) {
+	h := newHost(t)
+	h.must("")
+	if err := os.WriteFile(path.Join(h.in.Root, "toy", builtMark), []byte("an older lock"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := h.in.Install(context.Background(), h.r, ""); err == nil || out.Adopted || !strings.Contains(err.Error(), "--replace") {
+		t.Fatalf("want a --replace error, got %+v %v", out, err)
 	}
 }

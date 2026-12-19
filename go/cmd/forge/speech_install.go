@@ -161,6 +161,12 @@ func currentSpeechKey(ctx context.Context, auth *authz.Authorizer, current map[s
 // revoked.
 func rotateSpeechKey(ctx context.Context, auth *authz.Authorizer, envFile, studioEnv string, keep bool, now time.Time) (time.Time, bool, error) {
 	none := time.Time{}
+	// Two rotations at once would each revoke the other's key, and the env file could end up holding the revoked one.
+	unlock, err := lockFile(envFile + ".lock")
+	if err != nil {
+		return none, false, fmt.Errorf("lock %s, so the key was not changed: %w", envFile, err)
+	}
+	defer unlock()
 	current, err := readEnvFile(envFile)
 	if err != nil {
 		return none, false, err
@@ -186,12 +192,17 @@ func rotateSpeechKey(ctx context.Context, auth *authz.Authorizer, envFile, studi
 			return none, false, err
 		}
 	}
-	if keep && current["FORGE_TTS_INTERNAL_TOKEN"] != "" {
+	if keep {
 		expires, ok, err := currentSpeechKey(ctx, auth, current, now)
 		if err != nil {
 			return none, false, err
 		}
 		if ok {
+			if current["FORGE_TTS_INTERNAL_TOKEN"] == "" {
+				if err := updateEnvFile(envFile, map[string]string{"FORGE_TTS_INTERNAL_TOKEN": token}); err != nil {
+					return none, false, err
+				}
+			}
 			if studioEnv != "" {
 				if err := updateEnvFile(studioEnv, map[string]string{"VOICE_STUDIO_NODE_TOKEN": token}); err != nil {
 					return none, false, err
@@ -220,6 +231,18 @@ func rotateSpeechKey(ctx context.Context, auth *authz.Authorizer, envFile, studi
 		}
 	}
 	return expires, true, nil
+}
+
+// lockFile takes an exclusive lock on p, creating it, and returns the release.
+func lockFile(p string) (func(), error) {
+	f, err := os.OpenFile(p, os.O_CREATE|os.O_RDWR, 0o600) //nolint:gosec // G304: beside the env file the administrator named
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		return nil, errors.Join(err, f.Close())
+	}
+	return func() { _ = f.Close() }, nil // closing releases the lock
 }
 
 // readEnvFile reads KEY=VALUE lines; a file that does not exist is empty.

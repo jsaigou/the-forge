@@ -245,3 +245,17 @@ func TestLlamaSTT_TheCallersPromptIsNotForwarded(t *testing.T) {
 		t.Errorf("got %d fields=%v", rr.Code, got.fields)
 	}
 }
+
+func TestLlamaSTT_AnUnverifiableOrUnrewritableReplyIsRefused(t *testing.T) {
+	member, got := newLlamaMember(t, sttReply("maybe half", 8000))
+	got.nctx = 0 // /props states no context size, so a cut-off cannot be ruled out
+	rr := transcribe(t, "llama-server", member, testWAV, nil)
+	if rr.Code != 502 || !strings.Contains(rr.Body.String(), "transcription_unverified") || strings.Contains(rr.Body.String(), "maybe half") {
+		t.Errorf("unverified: %d %s", rr.Code, rr.Body)
+	}
+	member, got = newLlamaMember(t, sttReply("x", 20))
+	rr = transcribe(t, "llama-server", member, testWAV, map[string]string{"response_format": "text", "stream": "true"})
+	if rr.Code != 422 || got.calls != 0 || !strings.Contains(rr.Body.String(), "stream") {
+		t.Errorf("stream+text: %d %s", rr.Code, rr.Body)
+	}
+}

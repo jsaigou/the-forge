@@ -37,3 +37,20 @@ func TestLiveScore(t *testing.T) {
 		}
 	}
 }
+
+func TestAffirmedSkipsNegatedWords(t *testing.T) {
+	for text, want := range map[string]bool{
+		"No critical findings; swap is at 3%.": false,
+		"Swap use is not high.":                false,
+		"異常なし。":                                false,
+		"障害は検出されていません。":                        false,
+		"Swap is a critical problem.":          true,
+		"No. The disk is failing.":             true,
+		"Not yet. The GPU is hung.":            true,
+		"GPUに異常があります。":                         true,
+	} {
+		if got := affirmed(text, liveWarnWords); got != want {
+			t.Errorf("affirmed(%q) = %v, want %v", text, got, want)
+		}
+	}
+}

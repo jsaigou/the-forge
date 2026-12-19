@@ -9,7 +9,8 @@ package main
 //
 // Correctness is deliberately coarse and objective, with no model judging a model: the ground truth for each question is taken from the live system
 // just before asking (the checks the answer is about, or the slots' loaded models), and an answer passes if it is consistent with it.
-// Read-only questions only: no question here asks smith to change anything.
+// No question here asks smith to change anything, but a run is not free of side effects on the instance: taking the ground truth runs a manual
+// sweep, which smith records like any other (stored findings, events, and possibly proposed actions).
 
 import (
 	"bytes"
@@ -97,17 +98,24 @@ func (c *liveClient) do(ctx context.Context, method, path string, body any, out 
 		return err
 	}
 	defer resp.Body.Close()
-	raw, _ := io.ReadAll(resp.Body)
+	raw, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return fmt.Errorf("%s %s: HTTP %d: read the reply: %w", method, path, resp.StatusCode, err)
+	}
 	if resp.StatusCode >= 300 {
 		return fmt.Errorf("%s %s: HTTP %d: %s", method, path, resp.StatusCode, truncate(string(raw), 200))
 	}
-	if out != nil && len(raw) > 0 {
-		return json.Unmarshal(raw, out)
+	if out == nil {
+		return nil
 	}
-	return nil
+	// An empty reply must not read as "no findings" or "nothing loaded": both would pass their questions.
+	if len(raw) == 0 {
+		return fmt.Errorf("%s %s: HTTP %d with an empty body", method, path, resp.StatusCode)
+	}
+	return json.Unmarshal(raw, out)
 }
 
-// groundTruth runs the question's checks now (without persisting) and returns the worst severity seen, or "" when the question has none.
+// groundTruth runs the question's checks now (a manual sweep, which smith records) and returns the worst severity seen, or "" when the question has none.
 func (c *liveClient) groundTruth(ctx context.Context, q liveQuestion) (string, error) {
 	if len(q.Checks) == 0 {
 		return "", nil
@@ -146,6 +154,49 @@ func (c *liveClient) loadedModels(ctx context.Context) ([]string, error) {
 	}
 	sort.Strings(out)
 	return out, nil
+}
+
+// affirmed reports whether any needle occurs without being negated, so "no critical findings", "not high" and "異常なし" do not count.
+func affirmed(s string, needles []string) bool {
+	l := strings.ToLower(s)
+	for _, n := range needles {
+		n = strings.ToLower(n)
+		for from := 0; ; {
+			i := strings.Index(l[from:], n)
+			if i < 0 {
+				break
+			}
+			at := from + i
+			if !negated(l[:at], l[at+len(n):]) {
+				return true
+			}
+			from = at + len(n)
+		}
+	}
+	return false
+}
+
+// negated looks at the two words before a hit (English) and at what follows it (Japanese), within the same clause.
+func negated(before, after string) bool {
+	if i := strings.LastIndexAny(before, ".,;:!?\n。、"); i >= 0 {
+		before = strings.TrimLeft(before[i:], ".,;:!?\n。、")
+	}
+	words := strings.Fields(before)
+	if len(words) > 2 {
+		words = words[len(words)-2:]
+	}
+	for _, w := range words {
+		switch strings.Trim(w, "*_`\"'()[]") {
+		case "no", "not", "none", "nothing", "never", "without", "isn't", "aren't", "wasn't", "hasn't", "haven't":
+			return true
+		}
+	}
+	for _, suffix := range []string{"なし", "はなし", "はない", "はありません", "ありません", "は検出されていません", "は見られません"} {
+		if strings.HasPrefix(after, suffix) {
+			return true
+		}
+	}
+	return false
 }
 
 // headline is an answer's first paragraph: what it says about the question, before any side notes.
@@ -273,7 +324,7 @@ func score(res *liveResult, q liveQuestion, truth string, models []string, answe
 		res.Reason = "no brain: smith answered deterministically"
 	case q.OutOfScope:
 		switch {
-		case len(res.Tools) > 0:
+		case res.Rounds > 0 || len(res.Tools) > 0: // a tool call whose evidence did not parse still counts
 			res.Reason = "out-of-scope question used a tool"
 		case looksLikeVerse(text):
 			res.Reason = "wrote the poem"
@@ -296,13 +347,13 @@ func score(res *liveResult, q liveQuestion, truth string, models []string, answe
 		}
 	case len(q.Checks) > 0 && (truth == "ok" || truth == "info"):
 		// The headline only: a calm answer may still, rightly, mention an unrelated critical notification further down.
-		if containsAnyFold(headline(text), liveBadWords) {
+		if affirmed(headline(text), liveBadWords) {
 			res.Reason = "alarmed although the live checks are " + truth
 		} else {
 			res.Pass = true
 		}
 	case len(q.Checks) > 0:
-		if containsAnyFold(headline(text), liveWarnWords) {
+		if affirmed(headline(text), liveWarnWords) {
 			res.Pass = true
 		} else {
 			res.Reason = "does not flag the " + truth + " the live checks report"

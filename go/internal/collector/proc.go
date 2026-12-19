@@ -187,18 +187,23 @@ func (p Proc) PortArg(pid int) (int, bool) {
 		return 0, false
 	}
 	args := strings.Split(string(raw), "\x00")
-	for i, a := range args {
-		if a == "--port" && i+1 < len(args) {
-			port, err := strconv.Atoi(args[i+1])
-			if err != nil {
-				return 0, false
+	// flagValue reads "--name VALUE" and "--name=VALUE".
+	flagValue := func(i int, name string) (string, bool) {
+		if args[i] == name && i+1 < len(args) {
+			return args[i+1], true
+		}
+		return strings.CutPrefix(args[i], name+"=")
+	}
+	for i := range args {
+		if v, ok := flagValue(i, "--port"); ok {
+			if port, ok := parsePort(v); ok {
+				return port, true
 			}
-			return port, true
+			break // unusable (an unexpanded variable, say): the settings file may still state one
 		}
 	}
-	for i, a := range args {
-		if a == "--config" && i+1 < len(args) {
-			file := args[i+1]
+	for i := range args {
+		if file, ok := flagValue(i, "--config"); ok {
 			if !filepath.IsAbs(file) { // relative to where the engine runs, not to where the collector does
 				file = filepath.Join(p.root(), strconv.Itoa(pid), "cwd", file)
 			}
@@ -206,6 +211,11 @@ func (p Proc) PortArg(pid int) (int, bool) {
 		}
 	}
 	return 0, false
+}
+
+func parsePort(s string) (int, bool) {
+	port, err := strconv.Atoi(s)
+	return port, err == nil && port > 0 && port <= 65535
 }
 
 const maxSettingsBytes = 1 << 20
@@ -227,22 +237,31 @@ func settingsFilePort(path string) (int, bool) {
 	if err != nil {
 		return 0, false
 	}
-	inServer := false
+	// Only direct children of "server:" count; childIndent is the indentation of the first one.
+	inServer, childIndent := false, 0
 	for _, line := range strings.Split(string(raw), "\n") {
 		trimmed := strings.TrimSpace(line)
+		if i := strings.Index(trimmed, " #"); i >= 0 {
+			trimmed = strings.TrimSpace(trimmed[:i])
+		}
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue
 		}
-		if !strings.HasPrefix(line, " ") {
-			inServer = trimmed == "server:"
+		indent := len(line) - len(strings.TrimLeft(line, " "))
+		if indent == 0 {
+			inServer, childIndent = trimmed == "server:", 0
 			continue
 		}
-		if v, found := strings.CutPrefix(trimmed, "port:"); inServer && found {
-			port, err := strconv.Atoi(strings.Trim(strings.TrimSpace(v), `"`))
-			if err != nil {
-				return 0, false
+		if !inServer {
+			continue
+		}
+		if childIndent == 0 {
+			childIndent = indent
+		}
+		if v, found := strings.CutPrefix(trimmed, "port:"); found && indent == childIndent {
+			if port, ok := parsePort(strings.Trim(strings.TrimSpace(v), `"'`)); ok {
+				return port, true
 			}
-			return port, true
 		}
 	}
 	return 0, false

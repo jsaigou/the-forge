@@ -60,6 +60,10 @@ func (s *Server) shapeTranscription(r *http.Request) poolShaper {
 		if format != "json" && format != "text" {
 			return poolShape{}, invalidAudio("response_format", "only json and text are supported by this engine")
 		}
+		streaming := r.FormValue("stream") == "true"
+		if streaming && format == "text" { // the engine is asked for JSON, and a streamed reply is not rewritten
+			return poolShape{}, invalidAudio("stream", "cannot be combined with response_format=text on this engine")
+		}
 		file, _, err := r.FormFile("file")
 		if err != nil {
 			return poolShape{}, invalidAudio("file", "an audio file is required")
@@ -113,7 +117,7 @@ func (s *Server) shapeTranscription(r *http.Request) poolShaper {
 			return poolShape{}, rebuildFailed(err)
 		}
 		shape := poolShape{body: body.Bytes(), contentType: form.FormDataContentType()}
-		if r.FormValue("stream") != "true" { // a streamed reply is relayed as it comes
+		if !streaming { // a streamed reply is relayed as it comes, without the checks below
 			shape.response = func(resp *http.Response) error { return s.finishTranscription(ctx, tg, format, resp) }
 		}
 		return shape, nil
@@ -202,12 +206,17 @@ func convertToWAV(ctx context.Context, audio []byte, container string) ([]byte, 
 		log.Printf("a0: transcription: ffmpeg rejected %s audio: %v: %s", container, err, strings.TrimSpace(stderr.String()))
 		return nil, invalidAudio("file", "could not be decoded")
 	}
-	wav, err := os.ReadFile(out) //nolint:gosec // G304: the file ffmpeg wrote in our own temporary directory
+	// The size is checked before the file is read into memory.
+	info, err := os.Stat(out)
 	if err != nil {
 		return nil, failed(err)
 	}
-	if len(wav) > maxConvertedSeconds*convertedBytesPerS {
+	if info.Size() > maxConvertedSeconds*convertedBytesPerS {
 		return nil, &poolRefusal{http.StatusRequestEntityTooLarge, map[string]any{"error": "audio_too_long", "message": "the recording is longer than two hours"}}
+	}
+	wav, err := os.ReadFile(out) //nolint:gosec // G304: the file ffmpeg wrote in our own temporary directory
+	if err != nil {
+		return nil, failed(err)
 	}
 	return wav, nil
 }
@@ -217,9 +226,12 @@ func (s *Server) finishTranscription(ctx context.Context, tg specialist.Target, 
 	if resp.StatusCode != http.StatusOK {
 		return nil
 	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxReplyBytes))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxReplyBytes+1))
 	if err != nil {
 		return fmt.Errorf("reading the transcription: %w", err)
+	}
+	if len(raw) > maxReplyBytes {
+		return fmt.Errorf("the engine's transcription reply is larger than %d bytes", maxReplyBytes)
 	}
 	if err := resp.Body.Close(); err != nil {
 		log.Printf("a0: transcription: closing the engine's reply: %v", err)
@@ -243,9 +255,17 @@ func (s *Server) finishTranscription(ctx context.Context, tg specialist.Target, 
 	}
 	if used := parsed.Usage.TotalTokens; used >= contextCheckTokens {
 		size, err := s.engineContext(ctx, tg)
-		if err != nil {
+		if err != nil { // a transcript that may be cut off is not presented as a whole one
 			log.Printf("a0: transcription: %s: could not check whether the reply was cut off: %v", tg.Occupant, err)
-		} else if used >= size-1 {
+			body, err := json.Marshal(map[string]any{"error": "transcription_unverified", "model": tg.Occupant,
+				"message": "the engine's context size could not be read, so the transcript may be cut off; try again"})
+			if err != nil {
+				return err
+			}
+			set(http.StatusBadGateway, "application/json", body)
+			return nil
+		}
+		if used >= size-1 {
 			body, err := json.Marshal(map[string]any{"error": "audio_too_long", "model": tg.Occupant,
 				"message": fmt.Sprintf("the recording filled the engine's context of %d tokens before it ended; send a shorter file", size)})
 			if err != nil {
@@ -284,7 +304,9 @@ func (s *Server) engineContext(ctx context.Context, tg specialist.Target) (int, 
 	if err != nil {
 		return 0, err
 	}
-	resp, err := s.httpClient().Do(req)
+	client := s.httpClient()
+	defer client.CloseIdleConnections() // without an injected client each call has its own transport, which would keep the connection
+	resp, err := client.Do(req)
 	if err != nil {
 		return 0, err
 	}

@@ -92,17 +92,30 @@ function wav(i16arr) {
 
 const CAPTURE = `class Cap extends AudioWorkletProcessor { process(i) { const c = i[0] && i[0][0]; if (c && c.length) { const a = new Float32Array(c.length); a.set(c); this.port.postMessage(a, [a.buffer]); } return true; } } registerProcessor('ts-capture', Cap);`;
 
+// The context is kept only once its capture processor is registered; callers that arrive meanwhile wait for the same registration.
+let ctxReady = null;
 async function ensureCtx() {
-  if (!S.ctx) {
-    const C = window.AudioContext || window.webkitAudioContext;
-    if (!C) throw new Error('Web Audio is not available in this browser');
-    try { S.ctx = new C({ sampleRate: SAMPLE_RATE, latencyHint: 'interactive' }); } catch { S.ctx = new C(); }
-    const url = URL.createObjectURL(new Blob([CAPTURE], { type: 'application/javascript' }));
-    await S.ctx.audioWorklet.addModule(url);
-    URL.revokeObjectURL(url);
-  }
+  if (!ctxReady) ctxReady = newCtx().catch((e) => { ctxReady = null; throw e; });
+  S.ctx = await ctxReady;
   await S.ctx.resume?.();
   return S.ctx;
+}
+
+async function newCtx() {
+  const C = window.AudioContext || window.webkitAudioContext;
+  if (!C) throw new Error('Web Audio is not available in this browser');
+  let ctx;
+  try { ctx = new C({ sampleRate: SAMPLE_RATE, latencyHint: 'interactive' }); } catch { ctx = new C(); }
+  const url = URL.createObjectURL(new Blob([CAPTURE], { type: 'application/javascript' }));
+  try {
+    await ctx.audioWorklet.addModule(url);
+  } catch (e) {
+    await ctx.close();
+    throw e;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+  return ctx;
 }
 
 // openMic delivers 24 kHz mono float chunks to onChunk. processing=true asks the browser for echo cancellation and noise suppression (a
@@ -402,7 +415,15 @@ async function onVoiceFile(e) {
 // Switching language replaces a card that is still one of the built-in defaults; anything the user typed is left alone.
 function onCardLanguage() {
   const was = isStarterText();
-  if (was) { $('cName').value = ''; $('cPersona').value = ''; $('cRelationship').value = ''; $('cSituation').value = ''; }
+  if (was) {
+    const d = DEFAULT_CARDS[$('cLanguage').value] || {};
+    const starters = Object.values(STARTERS).flat();
+    const fields = [['cName', 'name'], ['cPersona', 'persona'], ['cRelationship', 'relationship'], ['cSituation', 'situation']];
+    const builtIn = fields.filter(([id, key]) => starters.some((st) => st[key] === $(id).value));
+    for (const [id] of builtIn) $(id).value = '';
+    // With a field the user changed still in place, fillDefaultCard leaves the card alone, so the cleared ones are filled here.
+    if (builtIn.length < fields.length) for (const [id, key] of builtIn) $(id).value = d[key] || '';
+  }
   fillDefaultCard();
   renderStarters();
   refreshSampleText();
@@ -769,6 +790,7 @@ function busy(on) {
 }
 
 async function start() {
+  if (!S.config) { banner('talk-studio could not load its configuration. Reload the page to try again.'); return; }
   if (!S.config.duplex_configured) { banner('No speech service is configured for this server, so a conversation cannot start.'); return; }
   banner(''); S.ended = false; S.stopRequested = false;
   const gen = S.gen = (S.gen || 0) + 1; // a start that was ended while waiting must not resume after a newer start began
@@ -861,6 +883,7 @@ function tick() {
     if (S.tokens < 1) { S.droppedMic = (S.droppedMic || 0) + 1; continue; }
     S.tokens -= 1;
     S.sentAt.push(now);
+    if (S.sentAt.length > 5000 / FRAME_MS) S.sentAt.shift(); // a long model silence must not grow the queue without end
     s.sendFrame(n);
     S.micLevel = rms(n);
     S.rec.add('user', n);

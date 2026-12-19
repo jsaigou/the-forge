@@ -108,6 +108,21 @@ func (in *Installer) Install(ctx context.Context, r Recipe, only string) (Outcom
 			if err := in.verifyPinned(r, in.Root); err != nil {
 				return Outcome{}, fmt.Errorf("%s is already there but does not match this recipe (%w); use --replace to make it again", r.ID, err)
 			}
+			// An environment this installer built records the lock it came from. A different lock means the engine is complete but stale. Engines
+			// without the record (built by hand, or before it was kept) are adopted as they are.
+			if r.Setup != nil {
+				want, err := lockDigest(r)
+				if err != nil {
+					return Outcome{}, err
+				}
+				got, err := os.ReadFile(path.Join(in.liveDir(r), builtMark)) //nolint:gosec // G304: a path under the engine root
+				if err != nil && !errors.Is(err, fs.ErrNotExist) {
+					return Outcome{}, err
+				}
+				if err == nil && string(got) != want {
+					return Outcome{}, fmt.Errorf("%s is there, but its environment was built from a different package lock; use --replace to make it again", r.ID)
+				}
+			}
 			in.say("cli.speech.install.adopted", r.ID)
 			return Outcome{Adopted: true}, nil
 		}
@@ -282,6 +297,16 @@ func (in *Installer) fetch(_ context.Context, r Recipe) error {
 	return nil
 }
 
+// lockDigest identifies the locked package list an engine's environment is built from.
+func lockDigest(r Recipe) (string, error) {
+	lock, err := assets.ReadFile(r.Setup.Lock)
+	if err != nil {
+		return "", err
+	}
+	digest := sha256.Sum256(lock)
+	return hex.EncodeToString(digest[:]), nil
+}
+
 func (in *Installer) build(ctx context.Context, r Recipe) error {
 	s := r.Setup
 	lock, err := assets.ReadFile(s.Lock)
@@ -290,8 +315,10 @@ func (in *Installer) build(ctx context.Context, r Recipe) error {
 	}
 	dir := in.stagedDir(r)
 	venv := path.Join(dir, s.Venv)
-	digest := sha256.Sum256(lock)
-	want := hex.EncodeToString(digest[:])
+	want, err := lockDigest(r)
+	if err != nil {
+		return err
+	}
 	if got, err := os.ReadFile(path.Join(dir, builtMark)); err == nil && string(got) == want { //nolint:gosec // G304: a path under the engine root
 		if _, err := os.Stat(path.Join(venv, "bin", "python")); err == nil {
 			in.say("cli.speech.install.built_already")
@@ -686,6 +713,10 @@ func (in *Installer) activate(r Recipe) (previous string, err error) {
 	if problems := r.Check(in.staging(r)); len(problems) > 0 {
 		return "", &FilesMissingError{Recipe: r.ID, Problems: problems}
 	}
+	// Everything that can fail on the staged side happens before the live engine is moved aside. The build record goes live with the engine.
+	if err := os.Remove(path.Join(staged, triedMark)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", err
+	}
 	if _, err := os.Lstat(live); err == nil {
 		if !in.Replace {
 			return "", fmt.Errorf("%s exists; use --replace", live)
@@ -697,11 +728,6 @@ func (in *Installer) activate(r Recipe) (previous string, err error) {
 		in.say("cli.speech.install.kept", previous)
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return "", err
-	}
-	for _, mark := range []string{builtMark, triedMark} {
-		if err := os.Remove(path.Join(staged, mark)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return previous, err
-		}
 	}
 	if err := os.Rename(staged, live); err != nil {
 		if previous != "" {

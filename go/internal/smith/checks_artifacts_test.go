@@ -313,10 +313,13 @@ func TestArtifactRevisionsRead_UnsetMalformedAndFailed(t *testing.T) {
 	if revs, err := smithWithSettings(nil, &logs).artifactRevisionsRead(ctx); err != nil || len(revs) != 0 {
 		t.Fatalf("no store: %v %v", revs, err)
 	}
-	// Malformed: finds nothing rather than guessing, and says so in the log (unchanged behaviour).
+	// Malformed: the list is unknown, not empty, so the check must be able to say "cannot verify"; the public reader logs it.
 	revs, err := smithWithSettings(settingsFake{val: []byte(`{"not":"a list"}`)}, &logs).artifactRevisionsRead(ctx)
-	if err != nil || len(revs) != 0 || len(logs) != 1 {
-		t.Fatalf("a malformed value is logged and empty: %v %v %v", revs, err, logs)
+	if err == nil || len(revs) != 0 {
+		t.Fatalf("a malformed value is an error: %v %v", revs, err)
+	}
+	if got := smithWithSettings(settingsFake{val: []byte(`{"not":"a list"}`)}, &logs).ArtifactRevisions(ctx); len(got) != 0 || len(logs) != 1 {
+		t.Fatalf("the public reader logs it and returns nothing: %v %v", got, logs)
 	}
 	// A real read failure is returned, never folded into an empty list; the public reader logs it too.
 	boom := errors.New("database is locked")

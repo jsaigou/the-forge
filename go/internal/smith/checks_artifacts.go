@@ -93,6 +93,7 @@ func validRevisions(in []ArtifactRevision) []ArtifactRevision {
 	var out []ArtifactRevision
 	for _, r := range in {
 		r.SHA256 = normalizeHex(r.SHA256)
+		r.Status = strings.ToLower(strings.TrimSpace(r.Status))
 		if r.Status == statusSuperseded && len(r.SHA256) >= revisionMinHex && isHex(r.SHA256) {
 			out = append(out, r)
 		}
@@ -332,8 +333,15 @@ func runRadianceArtifactHash(ctx context.Context, env *CheckEnv) Finding {
 			failed = append(failed, fmt.Sprintf("%s (changed while being hashed)", p))
 			continue
 		}
-		cache[p] = HashRecord{Size: fi.Size(), ModNano: fi.ModTime().UnixNano(), SHA256: sha, At: now().UTC().Format(time.RFC3339)}
-		if err := env.HashCache.Save(ctx, cache); err != nil {
+		rec := HashRecord{Size: fi.Size(), ModNano: fi.ModTime().UnixNano(), SHA256: sha, At: now().UTC().Format(time.RFC3339)}
+		cache[p] = rec
+		// Hashing takes minutes: add this record to what is stored now, not to the copy loaded before it, or another run's hashes are lost.
+		latest, err := env.HashCache.Load(ctx)
+		if err == nil {
+			latest[p] = rec
+			err = env.HashCache.Save(ctx, latest)
+		}
+		if err != nil {
 			return Finding{CheckID: id, Severity: SeverityWarn, Summary: "could not save the hash of " + p + ": " + err.Error(),
 				SummaryKey: "checks.radiance_artifacts.unverified", Params: map[string]any{"items": "could not save a hash: " + err.Error()}}
 		}
@@ -385,7 +393,7 @@ func hashFileSHA256(ctx context.Context, path string) (string, error) {
 }
 
 // artifactRevisionsRead reads smith.artifact_revisions and says whether the READ failed. Unset (not found, or empty) is a normal empty list with a nil
-// error; a malformed value finds nothing rather than guessing (logged); but a real read failure is returned, because settingJSON folds "unset" and
+// error. A value that cannot be parsed is an error too, as is a real read failure: an unreadable list is unknown, not empty, so it is returned, because settingJSON folds "unset" and
 // "could not read" into the same answer, and a transient settings error would then read as "no superseded revisions" and radiance_artifacts could
 // say OK while a config serves a revision the operator marked superseded (review finding 1 of the second pass).
 func (s *Smith) artifactRevisionsRead(ctx context.Context) ([]ArtifactRevision, error) {
@@ -404,13 +412,12 @@ func (s *Smith) artifactRevisionsRead(ctx context.Context) ([]ArtifactRevision, 
 	}
 	var revs []ArtifactRevision
 	if err := json.Unmarshal(raw, &revs); err != nil {
-		s.logf("smith.artifact_revisions is not a JSON array of revisions: %v", err)
-		return []ArtifactRevision{}, nil
+		return []ArtifactRevision{}, fmt.Errorf("%s is not a JSON array of revisions: %w", SettingArtifactRevisions, err)
 	}
 	return revs, nil
 }
 
-// ArtifactRevisions reads smith.artifact_revisions. Empty, never nil, when unset or malformed. A read failure is logged here; the sweep itself uses
+// ArtifactRevisions reads smith.artifact_revisions. Empty, never nil, when unset or malformed. A failure is logged here; the sweep itself uses
 // artifactRevisionsRead so the failure reaches the finding as "cannot verify".
 func (s *Smith) ArtifactRevisions(ctx context.Context) []ArtifactRevision {
 	revs, err := s.artifactRevisionsRead(ctx)

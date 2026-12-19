@@ -7,6 +7,7 @@ package collector
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"syscall"
 	"testing"
 )
@@ -49,5 +50,28 @@ func TestGPUMemoryCountsTheSameClientIDOnTwoDevices(t *testing.T) {
 	}
 	if got := (Proc{Root: root}).GPUMemoryBytes(7); got != 2048 {
 		t.Fatalf("GPUMemoryBytes = %v, want 2048", got)
+	}
+}
+
+func TestSettingsFilePortAndPortFlagForms(t *testing.T) {
+	root := t.TempDir()
+	cases := []struct {
+		cmdline, settings string
+		want              int
+	}{
+		{"x\x00--port=8140\x00", "", 8140},
+		{"x\x00--port\x00$PORT\x00--config\x00s.yaml\x00", "server:\n  port: 8141\n", 8141},
+		{"x\x00--config=s.yaml\x00", "server:\n  tls:\n    port: 443\n  port: '8142'  # main\n", 8142},
+		{"x\x00--port\x0070000\x00", "", 0},
+	}
+	for i, c := range cases {
+		pid := 20 + i
+		writeProcFile(t, root, strconv.Itoa(pid)+"/cmdline", c.cmdline)
+		if c.settings != "" {
+			writeProcFile(t, root, strconv.Itoa(pid)+"/cwd/s.yaml", c.settings)
+		}
+		if got, ok := (Proc{Root: root}).PortArg(pid); got != c.want || ok != (c.want != 0) {
+			t.Errorf("case %d: PortArg = %d, %v; want %d", i, got, ok, c.want)
+		}
 	}
 }
