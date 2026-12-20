@@ -360,3 +360,23 @@ func TestRadianceArtifacts_AnUnreadableRevisionListIsCannotVerifyNotOK(t *testin
 		t.Fatalf("a readable list still finds the superseded revision: %s %q", f.Severity, f.Summary)
 	}
 }
+
+func TestCachedHash_ChangedInodeAndHandWrittenRecords(t *testing.T) {
+	_, p := radFile(t, 100, 100, "")
+	fi, err := os.Stat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := HashRecord{Size: fi.Size(), ModNano: fi.ModTime().UnixNano(), ChangeNano: changeNano(fi), SHA256: strings.ToUpper(rev1)}
+	if got, ok := cachedHash(map[string]HashRecord{p: rec}, p, fi); !ok || got != rev1 {
+		t.Fatalf("an upper-case record is normalised: %q %v", got, ok)
+	}
+	rec.ChangeNano++ // same size and modification time, but the inode changed since: cp -p over the file
+	if _, ok := cachedHash(map[string]HashRecord{p: rec}, p, fi); ok {
+		t.Fatal("a changed inode must be hashed again")
+	}
+	rec.ChangeNano, rec.SHA256 = 0, "abc"
+	if _, ok := cachedHash(map[string]HashRecord{p: rec}, p, fi); ok {
+		t.Fatal("a malformed hash is not a hash")
+	}
+}

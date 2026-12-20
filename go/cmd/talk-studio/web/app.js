@@ -1,7 +1,7 @@
 // talk-studio: talk to a speech-to-speech model, record the conversation, keep voices and cards.
 // The page builds its controls from /api/config (the model registry), so a new model is a registry entry, not new code (ADR-0029).
 import {
-  SAMPLE_RATE, FRAME_SAMPLES, FRAME_MS, LinearResampler, FrameAssembler, FramePacer, Playout, DuplexSession, Percentiles,
+  SAMPLE_RATE, FRAME_MS, LinearResampler, FrameAssembler, FramePacer, Playout, DuplexSession, Percentiles,
 } from './duplex-client.js';
 import { gpuNotice } from './gpu-note.js';
 
@@ -34,7 +34,7 @@ const S = {
   vs: [], sampleEdited: false,
   ctx: null, session: null, pacer: null, assembler: null, playout: null, mic: null, rec: null,
   timer: null, uiTimer: null, sentAt: [], lat: new Percentiles(512), micLevel: 0, modelLevel: 0, muted: false,
-  startedAt: 0, engineWait: 0, ended: false, stopRequested: false,
+  startedAt: 0, engineWait: 0, ended: false,
 };
 
 // ---- small helpers ----------------------------------------------------------------------------------------------------------------------
@@ -63,7 +63,7 @@ function twoStep(btn, run) {
   });
 }
 function clock(sec) { const s = Math.max(0, Math.floor(sec)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; }
-function ms(v) { return v == null || !Number.isFinite(v) ? '—' : `${v.toFixed(0)} ms`; }
+function ms(v) { return !Number.isFinite(v) ? '—' : `${v.toFixed(0)} ms`; }
 function rms(f) { let a = 0; for (let i = 0; i < f.length; i++) a += f[i] * f[i]; return Math.sqrt(a / f.length); }
 function el(tag, props = {}, ...kids) {
   const n = document.createElement(tag);
@@ -125,19 +125,24 @@ async function openMic(processing, onChunk) {
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: { channelCount: 1, echoCancellation: processing, noiseSuppression: processing, autoGainControl: processing },
   });
-  const src = ctx.createMediaStreamSource(stream);
-  const node = new AudioWorkletNode(ctx, 'ts-capture', { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1, channelCountMode: 'explicit' });
-  const rs = new LinearResampler(ctx.sampleRate, SAMPLE_RATE);
-  node.port.onmessage = (e) => { const c = rs.process(e.data); if (c.length) onChunk(c); };
-  const mute = ctx.createGain(); mute.gain.value = 0;
-  src.connect(node); node.connect(mute); mute.connect(ctx.destination);
-  return {
-    stop() {
-      node.port.onmessage = null;
-      for (const t of stream.getTracks()) t.stop();
-      try { src.disconnect(); node.disconnect(); mute.disconnect(); } catch { /* already gone */ }
-    },
-  };
+  try {
+    const src = ctx.createMediaStreamSource(stream);
+    const node = new AudioWorkletNode(ctx, 'ts-capture', { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1, channelCountMode: 'explicit' });
+    const rs = new LinearResampler(ctx.sampleRate, SAMPLE_RATE);
+    node.port.onmessage = (e) => { const c = rs.process(e.data); if (c.length) onChunk(c); };
+    const mute = ctx.createGain(); mute.gain.value = 0;
+    src.connect(node); node.connect(mute); mute.connect(ctx.destination);
+    return {
+      stop() {
+        node.port.onmessage = null;
+        for (const t of stream.getTracks()) t.stop();
+        try { src.disconnect(); node.disconnect(); mute.disconnect(); } catch { /* already gone */ }
+      },
+    };
+  } catch (e) {
+    for (const t of stream.getTracks()) t.stop(); // otherwise the microphone stays on with nothing to release it
+    throw e;
+  }
 }
 
 // ---- models -----------------------------------------------------------------------------------------------------------------------------
@@ -342,39 +347,52 @@ function checkStart() {
 async function fileToWav(file) {
   const ctx = await ensureCtx();
   const audio = await ctx.decodeAudioData(await file.arrayBuffer());
-  const n = Math.ceil(audio.duration * SAMPLE_RATE);
+  const max = Math.floor((S.config.limits.reference_bytes - 44) / 2); // the 44-byte WAV header counts against the limit
+  const full = Math.ceil(audio.duration * SAMPLE_RATE);
+  const n = Math.min(full, max); // a long file is not rendered past what is kept
+  if (!n) throw new Error('The file is empty.');
   const off = new OfflineAudioContext(1, n, SAMPLE_RATE);
   const mono = off.createBuffer(1, audio.length, audio.sampleRate);
   const out = mono.getChannelData(0);
   for (let c = 0; c < audio.numberOfChannels; c++) { const d = audio.getChannelData(c); for (let i = 0; i < d.length; i++) out[i] += d[i] / audio.numberOfChannels; }
   const src = off.createBufferSource(); src.buffer = mono; src.connect(off.destination); src.start();
   const rendered = (await off.startRendering()).getChannelData(0);
-  const max = (S.config.limits.reference_bytes - 44) / 2; // the 44-byte WAV header counts against the limit
-  return { pcm: i16(rendered.length > max ? rendered.subarray(0, max) : rendered), trimmed: rendered.length > max };
+  return { pcm: i16(rendered), trimmed: full > max };
 }
 
 let pendingVoice = null;
+let pendingVoiceUrl = '';
+function releaseVoiceUrl() { if (pendingVoiceUrl) URL.revokeObjectURL(pendingVoiceUrl); pendingVoiceUrl = ''; }
 function offerVoice(pcm, name, note) {
   pendingVoice = pcm;
   const blob = wav(pcm);
-  const a = $('voiceNew'); a.src = URL.createObjectURL(blob); a.hidden = false;
+  releaseVoiceUrl(); pendingVoiceUrl = URL.createObjectURL(blob);
+  const a = $('voiceNew'); a.src = pendingVoiceUrl; a.hidden = false;
   $('voiceName').value = name || '';
   $('voiceSave').hidden = false;
   $('voiceRecInfo').textContent = note || `${(pcm.length / SAMPLE_RATE).toFixed(1)} s ready. Listen, name it, save it.`;
 }
-function discardVoice() { pendingVoice = null; $('voiceNewLang').value = ''; $('voiceSave').hidden = true; $('voiceNew').hidden = true; $('voiceRecInfo').textContent = ''; }
+function discardVoice() { pendingVoice = null; $('voiceNew').removeAttribute('src'); releaseVoiceUrl(); $('voiceNewLang').value = ''; $('voiceSave').hidden = true; $('voiceNew').hidden = true; $('voiceRecInfo').textContent = ''; }
 
 async function saveVoice() {
   const name = $('voiceName').value.trim();
   if (!name || !pendingVoice) { banner('Give the voice a name first.'); return; }
   if (!$('voiceNewLang').value) { banner('Say which language is spoken in this clip.'); $('voiceNewLang').focus(); return; }
   const fd = new FormData(); fd.append('name', name); fd.append('language', $('voiceNewLang').value); fd.append('file', wav(pendingVoice), 'voice.wav');
-  const r = await fetch('/api/voices', { method: 'POST', body: fd });
-  const data = await r.json().catch(() => ({}));
-  if (!r.ok) { banner(data.error || `Could not save the voice (HTTP ${r.status}).`); return; }
-  banner(''); discardVoice();
-  remember('voice', data.id);
-  await loadVoices();
+  const button = $('voiceSaveBtn');
+  button.disabled = true; // a second click while the upload runs would save the voice twice
+  try {
+    const r = await fetch('/api/voices', { method: 'POST', body: fd });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) { banner(data.error || `Could not save the voice (HTTP ${r.status}).`); return; }
+    banner(''); discardVoice();
+    remember('voice', data.id);
+    await loadVoices();
+  } catch (e) {
+    banner('Could not save the voice: ' + e.message);
+  } finally {
+    button.disabled = false;
+  }
 }
 
 let voiceRec = null;
@@ -792,7 +810,7 @@ function busy(on) {
 async function start() {
   if (!S.config) { banner('talk-studio could not load its configuration. Reload the page to try again.'); return; }
   if (!S.config.duplex_configured) { banner('No speech service is configured for this server, so a conversation cannot start.'); return; }
-  banner(''); S.ended = false; S.stopRequested = false;
+  banner(''); S.ended = false;
   const gen = S.gen = (S.gen || 0) + 1; // a start that was ended while waiting must not resume after a newer start began
   const stale = () => S.ended || gen !== S.gen;
   $('transcript').replaceChildren(); $('engineMsg').textContent = '';
@@ -1033,7 +1051,7 @@ async function boot() {
   $('sampleText').addEventListener('input', () => { S.sampleEdited = true; });
   for (const id of ['cName', 'cOther', 'cRelationship']) $(id).addEventListener('input', refreshSampleText);
   for (const id of ['cSituation', 'cPersona']) $(id).addEventListener('input', () => markStarter());
-  $('stop').addEventListener('click', () => { S.stopRequested = true; end('stopped by you'); });
+  $('stop').addEventListener('click', () => end('stopped by you'));
   $('mute').addEventListener('click', () => {
     S.muted = !S.muted;
     $('mute').setAttribute('aria-pressed', String(S.muted));

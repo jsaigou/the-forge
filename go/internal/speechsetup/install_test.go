@@ -397,3 +397,11 @@ func TestInstall_AnEngineBuiltFromAnotherLockIsNotAdopted(t *testing.T) {
 		t.Fatalf("want a --replace error, got %+v %v", out, err)
 	}
 }
+
+func TestInstall_ALaterStageOnACompleteEngineIsNotReportedAsAdopted(t *testing.T) {
+	h := newHost(t)
+	h.must("")
+	if out, err := h.in.Install(context.Background(), h.r, StageSmoke); err == nil || out.Adopted {
+		t.Fatalf("want an error, got %+v %v", out, err)
+	}
+}

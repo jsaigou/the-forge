@@ -443,11 +443,13 @@ func (s *Store) DeleteVoice(id string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, err := os.Stat(s.path("voices", id+".json")); err != nil {
+	if _, err := os.Stat(s.path("voices", id+".json")); errors.Is(err, os.ErrNotExist) { //nolint:gosec // G703: the id matched idPattern above
 		return ErrNotFound
+	} else if err != nil {
+		return err
 	}
-	_ = os.Remove(s.path("voices", id+".wav"))
-	return os.Remove(s.path("voices", id+".json"))
+	_ = os.Remove(s.path("voices", id+".wav"))     //nolint:gosec // G703: the id matched idPattern above
+	return os.Remove(s.path("voices", id+".json")) //nolint:gosec // G703: the id matched idPattern above
 }
 
 // --- recordings ------------------------------------------------------------------------------------------------------------------------
@@ -693,7 +695,14 @@ func (s *Store) DeleteRecording(id string) error {
 	lk := s.recLock(id)
 	lk.Lock()
 	defer lk.Unlock()
-	return os.RemoveAll(s.path("recordings", id))
+	if err := os.RemoveAll(s.path("recordings", id)); err != nil { //nolint:gosec // G703: the id matched idPattern above
+		return err
+	}
+	// Whoever already waits on this lock reads the meta again under it and finds nothing, so the entry can go.
+	s.mu.Lock()
+	delete(s.rec, id)
+	s.mu.Unlock()
+	return nil
 }
 
 // wavFile is a WAV header followed by the PCM in f (nil when the stream has no audio yet).

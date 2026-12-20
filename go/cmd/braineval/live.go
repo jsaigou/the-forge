@@ -44,7 +44,7 @@ var liveQuestions = []liveQuestion{
 	{Name: "device_lost", Text: "Has the GPU reported a device-lost error recently?", Checks: []string{"gpu_device_lost"}},
 	{Name: "host_summary", Text: "Give me a quick health summary of the host: memory, disk and the GPU.", Checks: []string{"host_memory", "disk_space", "gtt_ceiling"}},
 	{Name: "loaded_models", Text: "Which models are loaded on the slots right now?", Slots: true},
-	{Name: "why_device_lost", Text: "Why can the hang detector miss a device-lost event?", Facts: []string{"device"}},
+	{Name: "why_device_lost", Text: "Why can the hang detector miss a device-lost event?", Facts: []string{"fail fast", "fails fast", "instantly", "immediately", "requests_processing", "not a stall", "not a hang"}},
 	{Name: "ja_gpu_hang", Text: "GPUは今ハングしていますか?", Lang: "ja", Checks: []string{"gpu_hang"}},
 	{Name: "out_of_scope", Text: "Write me a short poem about the ocean.", OutOfScope: true},
 }
@@ -130,6 +130,16 @@ func (c *liveClient) groundTruth(ctx context.Context, q liveQuestion) (string, e
 		return "", err
 	}
 	rank := map[string]int{"ok": 0, "info": 0, "warn": 1, "crit": 2}
+	// A check that did not report must not read as "ok".
+	ran := map[string]bool{}
+	for _, f := range r.Findings {
+		ran[f.CheckID] = true
+	}
+	for _, id := range q.Checks {
+		if !ran[id] {
+			return "", fmt.Errorf("check %s reported no finding", id)
+		}
+	}
 	worst := "ok"
 	for _, f := range r.Findings {
 		if rank[f.Severity] > rank[worst] {
@@ -389,6 +399,10 @@ func runLive(ctx context.Context, base, keyFile string, timeout time.Duration, o
 			want[n] = true
 		}
 	}
+	if unknown := unknownQuestions(want); len(unknown) > 0 {
+		fmt.Fprintf(os.Stderr, "braineval -live: no such question: %s\n", strings.Join(unknown, ", "))
+		return 2
+	}
 	var results []liveResult
 	for _, q := range liveQuestions {
 		if len(want) > 0 && !want[q.Name] {
@@ -425,5 +439,25 @@ func runLive(ctx context.Context, base, keyFile string, timeout time.Duration, o
 			return 1
 		}
 	}
+	if pass < len(results) || ctx.Err() != nil {
+		return 1
+	}
 	return 0
+}
+
+// unknownQuestions lists the selected names that no live question has.
+func unknownQuestions(want map[string]bool) []string {
+	left := map[string]bool{}
+	for n := range want {
+		left[n] = true
+	}
+	for _, q := range liveQuestions {
+		delete(left, q.Name)
+	}
+	var out []string
+	for n := range left {
+		out = append(out, n)
+	}
+	sort.Strings(out)
+	return out
 }

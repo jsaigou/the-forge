@@ -123,6 +123,9 @@ func (in *Installer) Install(ctx context.Context, r Recipe, only string) (Outcom
 					return Outcome{}, fmt.Errorf("%s is there, but its environment was built from a different package lock; use --replace to make it again", r.ID)
 				}
 			}
+			if only != "" && only != StageCheck {
+				return Outcome{}, fmt.Errorf("%s is already there, so stage %s has nothing to work on; use --replace to make it again", r.ID, only)
+			}
 			in.say("cli.speech.install.adopted", r.ID)
 			return Outcome{Adopted: true}, nil
 		}

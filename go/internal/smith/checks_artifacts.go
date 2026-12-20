@@ -53,10 +53,12 @@ type ArtifactRevision struct {
 
 // HashRecord is one cached hash. It is valid only while the file still has the same size and modification time.
 type HashRecord struct {
-	Size    int64  `json:"size"`
-	ModNano int64  `json:"mod_nano"`
-	SHA256  string `json:"sha256"`
-	At      string `json:"at"`
+	Size    int64 `json:"size"`
+	ModNano int64 `json:"mod_nano"`
+	// ChangeNano is the inode change time, which a copy that preserves the modification time (cp -p, rsync -t) cannot set. 0 in older records.
+	ChangeNano int64  `json:"change_nano,omitempty"`
+	SHA256     string `json:"sha256"`
+	At         string `json:"at"`
 }
 
 // HashCache persists hashes between runs.
@@ -159,10 +161,18 @@ func radianceWeights(ctx context.Context, cat store.Catalog) ([]radianceWeight, 
 // cachedHash returns the cached hash of a file when it is still valid for fi.
 func cachedHash(cache map[string]HashRecord, path string, fi fs.FileInfo) (string, bool) {
 	r, ok := cache[path]
-	if !ok || r.SHA256 == "" || r.Size != fi.Size() || r.ModNano != fi.ModTime().UnixNano() {
+	if !ok || r.Size != fi.Size() || r.ModNano != fi.ModTime().UnixNano() {
 		return "", false
 	}
-	return r.SHA256, true
+	if now := changeNano(fi); r.ChangeNano != 0 && now != 0 && r.ChangeNano != now {
+		return "", false
+	}
+	// The setting can be written by hand: callers compare against lower-case 64-digit hashes.
+	sha := normalizeHex(r.SHA256)
+	if len(sha) != 64 || !isHex(sha) {
+		return "", false
+	}
+	return sha, true
 }
 
 func (e *CheckEnv) loadHashes(ctx context.Context) (map[string]HashRecord, error) {
@@ -333,7 +343,7 @@ func runRadianceArtifactHash(ctx context.Context, env *CheckEnv) Finding {
 			failed = append(failed, fmt.Sprintf("%s (changed while being hashed)", p))
 			continue
 		}
-		rec := HashRecord{Size: fi.Size(), ModNano: fi.ModTime().UnixNano(), SHA256: sha, At: now().UTC().Format(time.RFC3339)}
+		rec := HashRecord{Size: fi.Size(), ModNano: fi.ModTime().UnixNano(), ChangeNano: changeNano(fi), SHA256: sha, At: now().UTC().Format(time.RFC3339)}
 		cache[p] = rec
 		// Hashing takes minutes: add this record to what is stored now, not to the copy loaded before it, or another run's hashes are lost.
 		latest, err := env.HashCache.Load(ctx)
@@ -348,11 +358,28 @@ func runRadianceArtifactHash(ctx context.Context, env *CheckEnv) Finding {
 		hashed = append(hashed, p)
 	}
 	f := evaluateRadianceArtifacts(ctx, env, id, map[string]any{"hashed_now": hashed, "hash_failed": failed})
-	if len(failed) > 0 && f.Severity != SeverityWarn {
+	return withHashFailures(f, failed)
+}
+
+// withHashFailures adds the files that could not be hashed to the finding, including what the translated text is built from.
+func withHashFailures(f Finding, failed []string) Finding {
+	if len(failed) == 0 {
+		return f
+	}
+	list := strings.Join(failed, "; ")
+	if f.Severity != SeverityWarn {
 		f.Severity = SeverityWarn
-		f.Summary = "Radiance weight files could not be hashed: " + strings.Join(failed, "; ")
+		f.Summary = "Radiance weight files could not be hashed: " + list
 		f.SummaryKey = "checks.radiance_artifacts.unverified"
-		f.Params = map[string]any{"items": strings.Join(failed, "; ")}
+		f.Params = map[string]any{"items": list}
+		return f
+	}
+	f.Summary += "; could not be hashed: " + list
+	if items, ok := f.Params["items"].(string); ok {
+		f.Params["items"] = items + "; " + list
+	}
+	if more, ok := f.Params["more_count"].(int); ok {
+		f.Params["more_count"] = more + len(failed)
 	}
 	return f
 }

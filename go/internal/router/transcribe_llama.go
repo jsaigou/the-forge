@@ -35,6 +35,8 @@ const (
 	// contextCheckTokens is the smallest context an engine would be given: below it a reply cannot have run out, so the engine is not asked.
 	contextCheckTokens = 1024
 	maxReplyBytes      = 16 << 20
+	// wavHeaderRoom is what the WAV file may hold besides its samples. ffmpeg is allowed a second more than the limit, which is far larger.
+	wavHeaderRoom = 4096
 )
 
 // convertSlots limits how many conversions run at once.
@@ -211,7 +213,7 @@ func convertToWAV(ctx context.Context, audio []byte, container string) ([]byte, 
 	if err != nil {
 		return nil, failed(err)
 	}
-	if info.Size() > maxConvertedSeconds*convertedBytesPerS {
+	if info.Size() > maxConvertedSeconds*convertedBytesPerS+wavHeaderRoom {
 		return nil, &poolRefusal{http.StatusRequestEntityTooLarge, map[string]any{"error": "audio_too_long", "message": "the recording is longer than two hours"}}
 	}
 	wav, err := os.ReadFile(out) //nolint:gosec // G304: the file ffmpeg wrote in our own temporary directory
